@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="t d">
-  <title id="t">shotcut-hdr icon</title>
+  <title id="t">pymlt-gpu icon</title>
   <desc id="d">A film frame whose picture is a bright HDR gradient, with a GPU chip mark in the corner.</desc>
   <defs>
     <linearGradient id="hdr" x1="0" y1="1" x2="1" y2="0">

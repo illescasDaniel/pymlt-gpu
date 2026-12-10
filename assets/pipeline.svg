@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 220" width="900" height="220" role="img" aria-labelledby="t d" font-family="Inter,Segoe UI,Arial,sans-serif">
-  <title id="t">shotcut-hdr pipeline</title>
-  <desc id="d">A Python script writes an MLT project; shotcut-hdr validates it, renders audio and loudness, renders video on the GPU with movit and NVENC, muxes AV1 with Opus, and verifies the HLG file.</desc>
+  <title id="t">pymlt-gpu pipeline</title>
+  <desc id="d">A Python script writes an MLT project; pymlt-gpu validates it, renders audio and loudness, renders video on the GPU with movit and NVENC, muxes AV1 with Opus, and verifies the HLG file.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker>
     <linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#d9480f"/><stop offset="1" stop-color="#ffb000"/></linearGradient>

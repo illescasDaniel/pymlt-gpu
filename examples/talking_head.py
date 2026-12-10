@@ -4,7 +4,7 @@ and out, and an optional picture-in-picture clip with rounded corners and a shad
 
     python examples/talking_head.py --camera cam.mov --cut 3.0:8.5 --cut 12.0:20.0 \
         [--pip screen.mp4] [--title "Hello HDR"] --out demo.mlt
-    shotcut-hdr render demo.mlt demo.mp4
+    pymlt-gpu render demo.mlt demo.mp4
 
 The camera must be HLG BT.2020 (10-bit) at the project frame rate. Each cut needs 2 frames of source on both sides
 (crossfade handles).
@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from shotcut_hdr import Project, VoiceCut, filters as F
+from pymlt_gpu import Project, VoiceCut, filters as F
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--camera", required=True, type=Path)
@@ -43,7 +43,7 @@ if a.pip:
         F.rect(x, y, w, h), F.rounded_corners(x, y, w, h, 36), F.drop_shadow()], audio=False)
 
 # title: an sRGB PNG with alpha (made with ffmpeg here), brought down to HLG reference white
-png = Path(tempfile.gettempdir()) / "shotcut-hdr-title.png"
+png = Path(tempfile.gettempdir()) / "pymlt-gpu-title.png"
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black@0.0:s=3840x2160,format=rgba",
                 "-frames:v", "1", "-vf", f"drawtext=text='{a.title}':fontcolor=white:fontsize=150:x=200:y=1800:"
                 "borderw=6:bordercolor=black@0.6", str(png)], check=True)

@@ -1,6 +1,6 @@
 """Build Shotcut/MLT XML projects for HLG (or SDR) GPU rendering, with the known pitfalls handled.
 
-    from shotcut_hdr import Project, filters as F
+    from pymlt_gpu import Project, filters as F
 
     p = Project()                                    # 3840x2160, 59.94 fps, BT.2020 HLG, Linear 10-bit GPU/CPU
     cam = p.video_track("camera")
@@ -80,7 +80,7 @@ class VoiceCut:
 
 class Project:
     def __init__(self, width: int = 3840, height: int = 2160, fps: tuple[int, int] = (60000, 1001), hlg: bool = True,
-                 processing_mode: str = "Linear10GpuCpu", title: str = "shotcut-hdr project"):
+                 processing_mode: str = "Linear10GpuCpu", title: str = "pymlt-gpu project"):
         self.width, self.height, self.fps, self.hlg = width, height, fps, hlg
         self.processing_mode, self.title = processing_mode, title
         self.tracks: list[Track] = []

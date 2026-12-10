@@ -1,4 +1,4 @@
-"""shotcut-hdr command line."""
+"""pymlt-gpu command line."""
 from __future__ import annotations
 
 import argparse
@@ -24,8 +24,8 @@ def to709(src: Path, dst: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="shotcut-hdr", description=__doc__)
-    ap.add_argument("--shotcut-dir", help="extracted Shotcut AppImage (squashfs-root); default $SHOTCUT_HDR_DIR")
+    ap = argparse.ArgumentParser(prog="pymlt-gpu", description=__doc__)
+    ap.add_argument("--mlt-dir", help="extracted Shotcut AppImage (squashfs-root); default $PYMLT_GPU_DIR")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("setup", help="extract the Shotcut AppImage")
@@ -71,16 +71,16 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "setup":
         d = runtime.setup(a.appimage, a.into)
-        print(f"extracted to {d}\nexport SHOTCUT_HDR_DIR={d}")
+        print(f"extracted to {d}\nexport PYMLT_GPU_DIR={d}")
         print(runtime.versions(d))
     elif a.cmd == "versions":
-        got = runtime.versions(runtime.shotcut_dir(a.shotcut_dir))
+        got = runtime.versions(runtime.mlt_dir(a.mlt_dir))
         for k, v in runtime.TESTED.items():
             print(f"{k:8s} found {got.get(k, '?'):10s} tested {v}{'' if got.get(k) == v else '  <- untested'}")
     elif a.cmd == "validate":
         d = None
         try:
-            d = runtime.metadata_dir(runtime.shotcut_dir(a.shotcut_dir))
+            d = runtime.metadata_dir(runtime.mlt_dir(a.mlt_dir))
         except SystemExit as e:
             print(f"WARN  {e}")
         rep = validate(a.project, d)
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if rep.errors or (a.strict and rep.warnings) else 0
     elif a.cmd == "render":
         lufs = None if a.lufs != a.lufs else a.lufs
-        out = render(a.project, a.out, a.shotcut_dir, Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate,
+        out = render(a.project, a.out, a.mlt_dir, Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate,
                                                              memory_max=a.memory_max), work=a.work)
         n, hlg = project_frames(a.project)
         return _verify(out, n, hlg)

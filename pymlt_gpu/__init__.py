@@ -1,4 +1,4 @@
-"""Build Shotcut/MLT projects from Python and render them on the GPU to HDR (HLG) 4K AV1."""
+"""Build MLT video projects in Python and render them on the GPU (movit + NVENC), HDR (HLG) or SDR."""
 from . import filters
 from .filters import Filter
 from .project import Project, Track, VoiceCut

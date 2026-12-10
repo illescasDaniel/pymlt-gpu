@@ -1,11 +1,11 @@
 [project]
-name = "shotcut-hdr"
+name = "pymlt-gpu"
 version = "0.1.0"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "Daniel Illescas Romero", email = "illescas.daniel@protonmail.com"}]
-description = "Build Shotcut/MLT projects from Python and render them on the GPU to HDR (HLG) 4K AV1, with the colour, sync and memory gotchas solved"
+description = "Build MLT video projects in Python and render them on the GPU (movit + NVENC), with HDR (HLG) 4K AV1 done right"
 requires-python = ">=3.11"
 dependencies = ["PyYAML>=6,<7"]
 keywords = ["shotcut", "mlt", "hdr", "hlg", "av1", "nvenc", "video", "movit"]
@@ -21,11 +21,11 @@ classifiers = [
 verify = ["numpy>=1.26"]
 
 [project.urls]
-Repository = "https://github.com/illescasDaniel/shotcut-hdr"
-Issues = "https://github.com/illescasDaniel/shotcut-hdr/issues"
+Repository = "https://github.com/illescasDaniel/pymlt-gpu"
+Issues = "https://github.com/illescasDaniel/pymlt-gpu/issues"
 
 [project.scripts]
-shotcut-hdr = "shotcut_hdr.cli:main"
+pymlt-gpu = "pymlt_gpu.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "numpy>=1.26"]
@@ -35,4 +35,4 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["shotcut_hdr"]
+packages = ["pymlt_gpu"]

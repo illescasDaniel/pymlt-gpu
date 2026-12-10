@@ -1,7 +1,7 @@
 # Library
 
 ```python
-from shotcut_hdr import Project, VoiceCut, filters as F
+from pymlt_gpu import Project, VoiceCut, filters as F
 
 p = Project()                                   # 3840x2160, 60000/1001, BT.2020 HLG, Linear 10-bit GPU/CPU
 cam = p.video_track("camera")                   # tracks composite in creation order, bottom first
@@ -15,7 +15,7 @@ p.voice_track("voice", [VoiceCut("cam.mov", start=0, end=7, src_in=2)], denoise=
 p.save("edit.mlt")
 ```
 
-Times in seconds are rounded to whole frames. Filters (`shotcut_hdr.filters`): `rect`, `rect_keys` (GPU
+Times in seconds are rounded to whole frames. Filters (`pymlt_gpu.filters`): `rect`, `rect_keys` (GPU
 position/size, keyframed), `opacity`, `opacity_fade`, `lift_gamma_gain`, `saturation`, `graphics_white`, `crop`,
 `rounded_corners` (CPU qtcrop), `drop_shadow`, `volume` (keyframed dB), `rnnoise`. Any other MLT filter:
 `Filter("service", {...})`; `validate` checks its properties.

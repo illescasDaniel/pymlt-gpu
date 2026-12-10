@@ -1,7 +1,7 @@
 """Validate an MLT XML project: the DTD (xmllint) plus every service property against MLT's per-service metadata.
 
 Catches typos, wrong types, out-of-range values and unknown services. It does not catch semantic mistakes (a double
-in-point, a render without mlt_image_format=yuv420p10): use `shotcut-hdr verify` on the output for those.
+in-point, a render without mlt_image_format=yuv420p10): use `pymlt-gpu verify` on the output for those.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class Report:
 
 def dtd_path() -> Path:
     # MLT 7.43 ships a malformed mlt-xml.dtd (line 34: `<!ELEMENT properties property >`); this copy fixes it.
-    return Path(str(resources.files("shotcut_hdr") / "data/mlt-xml.dtd"))
+    return Path(str(resources.files("pymlt_gpu") / "data/mlt-xml.dtd"))
 
 
 def load_metadata(share: Path) -> dict:

@@ -1,8 +1,8 @@
 """Find and run the melt bundled in the official Shotcut AppImage.
 
 Distribution MLT packages may not have a working GPU (movit) path; the AppImage's does. Extract it once:
-    shotcut-hdr setup --appimage ~/Applications/Shotcut.AppImage --into ~/.local/share/shotcut-hdr/shotcut
-then point SHOTCUT_HDR_DIR at the extracted `squashfs-root` (setup prints the export line), or pass --shotcut-dir.
+    pymlt-gpu setup --appimage ~/Applications/Shotcut.AppImage --into ~/.local/share/pymlt-gpu/mlt
+then point PYMLT_GPU_DIR at the extracted `squashfs-root` (setup prints the export line), or pass --mlt-dir.
 """
 from __future__ import annotations
 
@@ -11,15 +11,15 @@ import shutil
 import subprocess
 from pathlib import Path
 
-DEFAULT_DIR = Path.home() / ".local/share/shotcut-hdr/shotcut/squashfs-root"
+DEFAULT_DIR = Path.home() / ".local/share/pymlt-gpu/mlt/squashfs-root"
 TESTED = {"shotcut": "26.11.15", "mlt": "7.43.0", "movit": "8.0.3"}
 
 
-def shotcut_dir(explicit: str | Path | None = None) -> Path:
-    d = Path(explicit or os.environ.get("SHOTCUT_HDR_DIR") or DEFAULT_DIR).expanduser()
+def mlt_dir(explicit: str | Path | None = None) -> Path:
+    d = Path(explicit or os.environ.get("PYMLT_GPU_DIR") or DEFAULT_DIR).expanduser()
     if not (d / "usr/bin/bin/melt").exists():
         raise SystemExit(f"no extracted Shotcut AppImage at {d} (expected usr/bin/bin/melt). "
-                         "Run `shotcut-hdr setup --appimage <Shotcut.AppImage>` or set SHOTCUT_HDR_DIR.")
+                         "Run `pymlt-gpu setup --appimage <Shotcut.AppImage>` or set PYMLT_GPU_DIR.")
     return d
 
 
@@ -61,7 +61,7 @@ def setup(appimage: Path, into: Path) -> Path:
     into.mkdir(parents=True, exist_ok=True)
     subprocess.run([str(appimage.resolve()), "--appimage-extract"], cwd=into, check=True, stdout=subprocess.DEVNULL)
     d = into / "squashfs-root"
-    shotcut_dir(d)
+    mlt_dir(d)
     return d
 
 

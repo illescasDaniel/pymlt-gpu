@@ -37,4 +37,4 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/venv"
           uv pip install --python "$RUNNER_TEMP/venv/bin/python" dist/*.whl
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/venv/bin/shotcut-hdr" --help
+          "$RUNNER_TEMP/venv/bin/pymlt-gpu" --help

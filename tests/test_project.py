@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from shotcut_hdr import Project, VoiceCut, filters as F
-from shotcut_hdr.project import RNNOISE_LATENCY_FRAMES, cp_db
-from shotcut_hdr.validate import check_value, dtd_path, validate
+from pymlt_gpu import Project, VoiceCut, filters as F
+from pymlt_gpu.project import RNNOISE_LATENCY_FRAMES, cp_db
+from pymlt_gpu.validate import check_value, dtd_path, validate
 
 
 def build():
@@ -91,15 +91,15 @@ def test_broken_xml_fails_dtd(tmp_path):
     assert not validate(f, None).dtd_ok
 
 
-@pytest.mark.skipif(not __import__("os").environ.get("SHOTCUT_HDR_DIR"), reason="needs an extracted Shotcut AppImage")
+@pytest.mark.skipif(not __import__("os").environ.get("PYMLT_GPU_DIR"), reason="needs an extracted Shotcut AppImage")
 def test_metadata_checks_against_real_mlt(tmp_path):
-    from shotcut_hdr import runtime
+    from pymlt_gpu import runtime
     p, _ = build()
-    rep = validate(p.save(tmp_path / "x.mlt"), runtime.metadata_dir(runtime.shotcut_dir()))
+    rep = validate(p.save(tmp_path / "x.mlt"), runtime.metadata_dir(runtime.mlt_dir()))
     assert rep.ok and not rep.warnings, rep.errors + rep.warnings
     bad = p.to_xml().replace('name="saturation"', 'name="saturaton"').replace('"movit.rect"', '"movit.rectt"', 1)
     bad = bad.replace("<property name=\"mlt_service\">movit.lift_gamma_gain</property>", "<property name=\"mlt_service\">movit.lift_gamma_gain</property><property name=\"gain_q\">1</property>", 1)
     f = tmp_path / "bad.mlt"
     f.write_text(bad)
-    rep = validate(f, runtime.metadata_dir(runtime.shotcut_dir()))
+    rep = validate(f, runtime.metadata_dir(runtime.mlt_dir()))
     assert any("unknown property 'gain_q'" in e for e in rep.errors)

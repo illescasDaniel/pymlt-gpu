@@ -49,12 +49,12 @@ def loudness(path: Path) -> tuple[float, float]:
     return i, float(m.group(1)) if m else float("nan")
 
 
-def render(project: Path, out: Path, shotcut_dir: Path | None = None, enc: Encode = Encode(),
+def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = Encode(),
            work: Path | None = None, skip_validate: bool = False, log=print) -> Path:
     project, out = project.resolve(), out.resolve()
     if out.exists():
         raise SystemExit(f"refusing to overwrite {out}")
-    d = runtime.shotcut_dir(shotcut_dir)
+    d = runtime.mlt_dir(mlt_dir)
     work = (work or out.parent / f".{out.stem}.work").resolve()
     work.mkdir(parents=True, exist_ok=True)
     n, hlg = project_frames(project)

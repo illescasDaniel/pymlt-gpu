@@ -1,18 +1,19 @@
-<p align="center"><img src="assets/icon.svg" width="112" alt="shotcut-hdr icon: a film frame with a bright HDR gradient"></p>
+<p align="center"><img src="assets/icon.svg" width="112" alt="pymlt-gpu icon: a film frame with a bright HDR gradient"></p>
 
-<h1 align="center">shotcut-hdr</h1>
+<h1 align="center">pymlt-gpu</h1>
 
 <p align="center">
-  <a href="https://pypi.org/project/shotcut-hdr/"><img src="https://img.shields.io/pypi/v/shotcut-hdr" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/shotcut-hdr/"><img src="https://img.shields.io/pypi/pyversions/shotcut-hdr" alt="Python versions"></a>
-  <a href="https://github.com/illescasDaniel/shotcut-hdr/actions/workflows/ci.yml"><img src="https://github.com/illescasDaniel/shotcut-hdr/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://pypi.org/project/pymlt-gpu/"><img src="https://img.shields.io/pypi/v/pymlt-gpu" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/pymlt-gpu/"><img src="https://img.shields.io/pypi/pyversions/pymlt-gpu" alt="Python versions"></a>
+  <a href="https://github.com/illescasDaniel/pymlt-gpu/actions/workflows/ci.yml"><img src="https://github.com/illescasDaniel/pymlt-gpu/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
-Build [Shotcut](https://shotcut.org)/MLT projects from Python and render them **on the GPU** to **HDR (HLG) 4K** AV1 +
-Opus, ready for YouTube, with the colour, sync and memory problems already solved. Made for scripted edits, including
-ones an AI coding agent writes: every render is validated before it starts and verified after it ends, and the project
-still opens in the Shotcut GUI.
+Build [MLT](https://www.mltframework.org) video projects in Python and render them **on the GPU** (movit + NVENC),
+with **HDR (HLG) 4K** AV1 + Opus done right: the colour, sync and memory problems are already solved. SDR works too.
+Made for scripted edits, including ones an AI coding agent writes: every render is validated before it starts and
+verified after it ends. MLT is the engine behind Shotcut, so the projects also open in the Shotcut GUI, and the
+renderer comes from the official Shotcut AppImage (its MLT build has a working GPU path).
 
 <p align="center"><img src="assets/pipeline.svg" alt="Pipeline: Python script, validate, audio pass with loudness and GPU video render in parallel, mux, verify"></p>
 
@@ -23,15 +24,15 @@ box, frames, loudness).
 ## Quick start
 
 ```bash
-pip install "shotcut-hdr[verify]"
-shotcut-hdr setup --appimage ~/Downloads/shotcut-linux-x86_64-26.11.15.AppImage
-export SHOTCUT_HDR_DIR=~/.local/share/shotcut-hdr/shotcut/squashfs-root
+pip install "pymlt-gpu[verify]"
+pymlt-gpu setup --appimage ~/Downloads/shotcut-linux-x86_64-26.11.15.AppImage
+export PYMLT_GPU_DIR=~/.local/share/pymlt-gpu/mlt/squashfs-root
 python examples/talking_head.py --camera cam.mov --cut 2:9 --cut 15:24 --out demo.mlt
-shotcut-hdr render demo.mlt demo.mp4
+pymlt-gpu render demo.mlt demo.mp4
 ```
 
 ```python
-from shotcut_hdr import Project, VoiceCut, filters as F
+from pymlt_gpu import Project, VoiceCut, filters as F
 
 p = Project()                                   # 3840x2160, 59.94 fps, BT.2020 HLG, Linear 10-bit GPU/CPU
 p.video_track("camera").add("cam.mov", start=0, duration=7, src_in=2, filters=[F.rect(0, 0, 3840, 2160)])
@@ -44,7 +45,7 @@ The output is AV1 10-bit, 3840x2160 at 59.94 fps, BT.2020 HLG (with the MP4 `col
 
 ## Why
 
-Shotcut's "Linear 10-bit GPU/CPU" mode can composite and grade HLG on the GPU, and NVENC can encode it in the same
+MLT's GPU mode (Shotcut's "Linear 10-bit GPU/CPU") can composite and grade HLG on the GPU, and NVENC can encode it in the same
 pass, but a correct headless render needs about fifteen non-obvious fixes. The worst one: without
 `mlt_image_format=yuv420p10` movit outputs Rec.709 primaries in a file tagged BT.2020, so reds turn pink. All of them
 are built in and listed in [docs/gotchas.md](docs/gotchas.md).
@@ -57,7 +58,7 @@ laptop GPU.
 
 - Linux with an NVIDIA GPU and NVENC (AV1 needs RTX 40-series or newer; else `--vcodec hevc_nvenc`). Only NVIDIA on
   Linux has been tested.
-- The official Shotcut AppImage (tested 26.11.15: MLT 7.43.0, movit 8.0.3; `shotcut-hdr versions` compares yours),
+- The official Shotcut AppImage (tested 26.11.15: MLT 7.43.0, movit 8.0.3; `pymlt-gpu versions` compares yours),
   `ffmpeg`/`ffprobe` with `zscale` and `libopus`, `xmllint`, optionally `systemd-run` for the memory cap.
 - Python 3.11+; `numpy` for `sync` and `compare` (the `verify` extra).
 - HLG BT.2020 sources at the project frame rate. SDR: `Project(hlg=False)`.
@@ -66,7 +67,7 @@ laptop GPU.
 
 ```bash
 uv run pytest                                   # offline: XML structure, crossfades, DTD, value checks
-SHOTCUT_HDR_DIR=... uv run pytest               # also checks properties against the real MLT metadata
+PYMLT_GPU_DIR=... uv run pytest               # also checks properties against the real MLT metadata
 ```
 
 End to end (2026-12-10, 0.1.0, Shotcut 26.11.15, RTX laptop GPU): `examples/talking_head.py` on a 16 s HLG camera clip
