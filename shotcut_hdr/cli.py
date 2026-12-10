@@ -1,0 +1,129 @@
+"""shotcut-hdr command line."""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+from . import runtime
+from .render import Encode, loudness, project_frames, render
+from .validate import validate
+from . import verify
+
+
+def to709(src: Path, dst: Path) -> None:
+    """Alpha HLG asset (e.g. ProRes 4444 yuva444p12le, BT.2020) -> the 709-primaries variant the GPU path needs.
+    MLT hands RGBA sources to movit as Rec.709 primaries, so a BT.2020 alpha clip would come out desaturated.
+    tin=bt709 mirrors the curve movit uses, so the round trip is exact; alpha is kept."""
+    vf = ("zscale=pin=bt2020:tin=bt709:min=bt2020nc:rin=tv:p=bt709:t=bt709:m=bt2020nc:r=tv,format=yuva444p12le,"
+          "setparams=color_primaries=bt709:color_trc=arib-std-b67:colorspace=bt2020nc")
+    subprocess.run(["ffmpeg", "-v", "error", "-n", "-i", str(src), "-vf", vf, "-c:v", "prores_ks", "-profile:v", "4444",
+                    "-pix_fmt", "yuva444p12le", "-color_primaries", "bt709", "-color_trc", "arib-std-b67",
+                    "-colorspace", "bt2020nc", "-an", str(dst)], check=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="shotcut-hdr", description=__doc__)
+    ap.add_argument("--shotcut-dir", help="extracted Shotcut AppImage (squashfs-root); default $SHOTCUT_HDR_DIR")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("setup", help="extract the Shotcut AppImage")
+    s.add_argument("--appimage", required=True, type=Path)
+    s.add_argument("--into", type=Path, default=runtime.DEFAULT_DIR.parent)
+
+    sub.add_parser("versions", help="Shotcut/MLT/movit versions found vs the tested ones")
+
+    s = sub.add_parser("validate", help="DTD + MLT metadata checks of a project")
+    s.add_argument("project", type=Path)
+    s.add_argument("--strict", action="store_true", help="fail on warnings too")
+
+    s = sub.add_parser("render", help="GPU render straight to AV1 (or HEVC) + Opus with loudness")
+    s.add_argument("project", type=Path)
+    s.add_argument("out", type=Path)
+    s.add_argument("--vcodec", default="av1_nvenc")
+    s.add_argument("--cq", type=int, default=18)
+    s.add_argument("--lufs", type=float, default=-14.0, help="loudness target; pass nan to skip")
+    s.add_argument("--abitrate", default="320k")
+    s.add_argument("--memory-max", default="20G")
+    s.add_argument("--work", type=Path)
+
+    s = sub.add_parser("verify", help="check a rendered file: HDR tags + colr box, frames, loudness")
+    s.add_argument("file", type=Path)
+    s.add_argument("--project", type=Path, help="expect its frame count and transfer")
+    s.add_argument("--sdr", action="store_true")
+
+    s = sub.add_parser("sync", help="where the render's audio at T comes from in a source file")
+    s.add_argument("source", type=Path)
+    s.add_argument("render", type=Path)
+    s.add_argument("t", type=float)
+    s.add_argument("--expect", type=float, help="expected source time (src_in + t - clip start)")
+
+    s = sub.add_parser("compare", help="tone-mapped side-by-side PNG of files at time T")
+    s.add_argument("t", type=float)
+    s.add_argument("out", type=Path)
+    s.add_argument("files", type=Path, nargs="+")
+
+    s = sub.add_parser("to709", help="convert an alpha HLG asset to the 709-primaries variant for the GPU path")
+    s.add_argument("src", type=Path)
+    s.add_argument("dst", type=Path)
+
+    a = ap.parse_args(argv)
+    if a.cmd == "setup":
+        d = runtime.setup(a.appimage, a.into)
+        print(f"extracted to {d}\nexport SHOTCUT_HDR_DIR={d}")
+        print(runtime.versions(d))
+    elif a.cmd == "versions":
+        got = runtime.versions(runtime.shotcut_dir(a.shotcut_dir))
+        for k, v in runtime.TESTED.items():
+            print(f"{k:8s} found {got.get(k, '?'):10s} tested {v}{'' if got.get(k) == v else '  <- untested'}")
+    elif a.cmd == "validate":
+        d = None
+        try:
+            d = runtime.metadata_dir(runtime.shotcut_dir(a.shotcut_dir))
+        except SystemExit as e:
+            print(f"WARN  {e}")
+        rep = validate(a.project, d)
+        for w in rep.warnings:
+            print("WARN ", w)
+        for e in rep.errors:
+            print("ERROR", e)
+        print(f"{a.project}: {len(rep.errors)} errors, {len(rep.warnings)} warnings (DTD {'ok' if rep.dtd_ok else 'FAILED'})")
+        return 1 if rep.errors or (a.strict and rep.warnings) else 0
+    elif a.cmd == "render":
+        lufs = None if a.lufs != a.lufs else a.lufs
+        out = render(a.project, a.out, a.shotcut_dir, Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate,
+                                                             memory_max=a.memory_max), work=a.work)
+        n, hlg = project_frames(a.project)
+        return _verify(out, n, hlg)
+    elif a.cmd == "verify":
+        n, hlg = project_frames(a.project) if a.project else (None, not a.sdr)
+        return _verify(a.file, n, hlg)
+    elif a.cmd == "sync":
+        got, corr = verify.audio_source_time(a.source, a.render, a.t)
+        msg = f"render t={a.t} <- source t={got:.4f} (corr {corr:.3f})"
+        if a.expect is not None:
+            d = (got - a.expect) * 1000
+            msg += f", offset {d:+.1f} ms {'OK' if abs(d) < 5 else 'OUT OF SYNC'}"
+            print(msg)
+            return 0 if abs(d) < 5 else 1
+        print(msg)
+    elif a.cmd == "compare":
+        print(verify.side_by_side(a.files, a.t, a.out))
+    elif a.cmd == "to709":
+        to709(a.src, a.dst)
+    return 0
+
+
+def _verify(path: Path, frames: int | None, hlg: bool) -> int:
+    probs = verify.check_tags(path, frames, hlg)
+    i, peak = loudness(path)
+    print(f"{path}: loudness {i} LUFS, peak {peak} dBFS")
+    for p in probs:
+        print("PROBLEM", p)
+    print("OK" if not probs else f"{len(probs)} problem(s)")
+    return 1 if probs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

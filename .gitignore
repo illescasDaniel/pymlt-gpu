@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.mp4
+*.mov
+*.wav
+*.mlt
+!tests/fixtures/*.mlt
+work/
