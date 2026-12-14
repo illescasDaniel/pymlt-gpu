@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-autoclose", action="store_true",
                    help="render the project as is (melt then keeps every clip open: memory grows with the timeline)")
     s.add_argument("--decoder-threads", type=int, help="threads per source decoder (MLT_AVFORMAT_THREADS); "
-                   "2 halves memory again but renders 4K screen rows about 30%% slower")
+                   "2 halves memory again but renders 4K screen clips about 10%% slower")
     s.add_argument("--work", type=Path)
 
     s = sub.add_parser("verify", help="check a rendered file: HDR tags + colr box, frames, loudness")

@@ -11,7 +11,7 @@
 
 ### Added
 - `render --decoder-threads N` (`Encode.decoder_threads`): threads per source decoder (`MLT_AVFORMAT_THREADS`);
-  2 roughly halves memory again, at about 30 % less speed on 4K screen clips.
+  2 roughly halves memory again, at about 10 % less speed on 4K screen clips.
 - `render --no-autoclose` (`Encode.autoclose=False`) for the old behaviour.
 - `render` logs the video pass's peak RSS; `runtime.run_melt(env_extra=...)`; `render.render_copy()`.
 
