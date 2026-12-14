@@ -48,12 +48,16 @@ def metadata_dir(d: Path) -> Path:
     return d / "usr/bin/share/mlt-7"
 
 
-def run_melt(d: Path, args: list[str], memory_max: str | None = None, **kw) -> subprocess.CompletedProcess:
-    """Run melt; with memory_max (e.g. "20G") inside a systemd user scope so a runaway render can't take the desktop."""
+def run_melt(d: Path, args: list[str], memory_max: str | None = None, env_extra: dict | None = None,
+             **kw) -> subprocess.CompletedProcess:
+    """Run melt; with memory_max (e.g. "20G") inside a systemd user scope so a runaway render can't take the desktop.
+    env_extra adds variables to melt's environment (e.g. MLT_AVFORMAT_THREADS)."""
     cmd = melt_cmd(d) + args
     if memory_max and shutil.which("systemd-run"):
         cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={memory_max}", "-p", "MemorySwapMax=0"] + cmd
-    return subprocess.run(cmd, env=melt_env(d), **kw)
+    env = melt_env(d)
+    env.update(env_extra or {})
+    return subprocess.run(cmd, env=env, **kw)
 
 
 def setup(appimage: Path, into: Path) -> Path:

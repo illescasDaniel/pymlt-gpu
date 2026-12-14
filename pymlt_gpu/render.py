@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+import resource
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -30,7 +31,40 @@ class Encode:
     acodec: str = "libopus"
     abitrate: str = "320k"
     lufs: float | None = -14.0      # None: no loudness normalisation
-    memory_max: str = "20G"         # a 4K GPU render grows past 12 GB
+    memory_max: str = "20G"         # safety cap; with autoclose a long 4K edit peaks well under it
+    autoclose: bool = True          # close each clip once the play head has passed it (bounded memory)
+    decoder_threads: int | None = None  # MLT_AVFORMAT_THREADS for the source decoders; None = FFmpeg's default
+
+
+def render_copy(project: Path, dst: Path) -> Path:
+    """The copy of `project` that melt renders: every playlist gets `autoclose=1`, and `<mlt root>` points at the
+    project's folder so relative resources still resolve from `dst`.
+
+    Without autoclose, melt keeps every clip's decoder (its threads and frame buffers) open until it exits, so memory
+    grows with every clip the play head reaches: a 41186-frame 4K edit with 188 producers hit a 20 GB cap at frame
+    7607. With it, MLT's playlist closes the clips behind the play head (it only works for sequential playback, which
+    is what a render is) and memory stays flat. Shotcut itself must not get this property (it breaks scrubbing back),
+    so it is added to the render copy only. Output is bit-identical."""
+    tree = ET.parse(project)
+    root = tree.getroot()
+    if not root.get("root"):
+        root.set("root", str(project.resolve().parent))
+    for pl in root.iter("playlist"):
+        props = {p.get("name"): p for p in pl.findall("property")}
+        if "autoclose" in props:
+            props["autoclose"].text = "1"
+        else:
+            e = ET.Element("property", name="autoclose")
+            e.text = "1"
+            e.tail = pl.text
+            pl.insert(0, e)
+    tree.write(dst, encoding="utf-8", xml_declaration=True)
+    return dst
+
+
+def peak_rss_gb() -> float:
+    """Largest resident set of any finished child (melt runs in-process under `systemd-run --scope`)."""
+    return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024 / 1024
 
 
 def project_frames(path: Path) -> tuple[int, bool]:
@@ -69,10 +103,14 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
                 log("ERROR " + e)
             raise SystemExit("validation failed")
 
+    src = render_copy(project, work / f"{project.stem}.render.mlt") if enc.autoclose else project
+    env = {"MLT_AVFORMAT_THREADS": str(enc.decoder_threads)} if enc.decoder_threads else None
+
     wav = work / "audio.wav"
     t0 = time.time()
-    r = runtime.run_melt(d, [str(project), "-consumer", f"avformat:{wav}", "video_off=1", "vn=1",
-                             "acodec=pcm_s24le", "ar=48000", "channels=2"], capture_output=True, text=True)
+    r = runtime.run_melt(d, [str(src), "-consumer", f"avformat:{wav}", "video_off=1", "vn=1",
+                             "acodec=pcm_s24le", "ar=48000", "channels=2"], capture_output=True, text=True,
+                         env_extra=env)
     if r.returncode or not wav.exists():
         raise SystemExit(f"audio pass failed:\n{r.stderr[-2000:]}")
     gain = 0.0
@@ -82,7 +120,7 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
         log(f"audio pass {time.time() - t0:.0f}s: {i} LUFS -> gain {gain:+.2f} dB")
 
     video = work / "video.mp4"
-    args = [str(project), "-consumer", "qglsl", f"0=avformat:{video}", "terminate_on_pause=1", "real_time=-1",
+    args = [str(src), "-consumer", "qglsl", f"0=avformat:{video}", "terminate_on_pause=1", "real_time=-1",
             "0.mlt_image_format=yuv420p10", "0.f=mp4", "0.an=1", f"0.vcodec={enc.vcodec}", "0.pix_fmt=p010le",
             f"0.preset={enc.preset}", "0.tune=hq", "0.rc=vbr", f"0.cq={enc.cq}", f"0.g={enc.gop}"]
     if hlg:
@@ -90,12 +128,13 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
         args += ["0.color_primaries=bt2020", "0.color_trc=arib-std-b67"]
     t0 = time.time()
     with open(work / "melt-video.log", "w") as lf:
-        r = runtime.run_melt(d, args, memory_max=enc.memory_max, stdout=lf, stderr=subprocess.STDOUT)
+        r = runtime.run_melt(d, args, memory_max=enc.memory_max, stdout=lf, stderr=subprocess.STDOUT,
+                             env_extra=env)
     if r.returncode or not video.exists():
         raise SystemExit(f"video render failed (rc {r.returncode}), see {work / 'melt-video.log'} "
-                         "(rc 137 = out of memory: raise memory_max or close other apps)")
+                         "(rc 137 = out of memory: keep autoclose on, set decoder_threads=2, close other apps)")
     dt = time.time() - t0
-    log(f"video pass {dt:.0f}s ({n / dt:.1f} fps)")
+    log(f"video pass {dt:.0f}s ({n / dt:.1f} fps), peak RSS {peak_rss_gb():.1f} GB")
 
     cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
            "-frames:v", str(n), "-c:v", "copy"]

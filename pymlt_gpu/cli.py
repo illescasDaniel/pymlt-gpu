@@ -46,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--lufs", type=float, default=-14.0, help="loudness target; pass nan to skip")
     s.add_argument("--abitrate", default="320k")
     s.add_argument("--memory-max", default="20G")
+    s.add_argument("--no-autoclose", action="store_true",
+                   help="render the project as is (melt then keeps every clip open: memory grows with the timeline)")
+    s.add_argument("--decoder-threads", type=int, help="threads per source decoder (MLT_AVFORMAT_THREADS); "
+                   "2 halves memory again but renders 4K screen rows about 30%% slower")
     s.add_argument("--work", type=Path)
 
     s = sub.add_parser("verify", help="check a rendered file: HDR tags + colr box, frames, loudness")
@@ -93,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "render":
         lufs = None if a.lufs != a.lufs else a.lufs
         out = render(a.project, a.out, a.mlt_dir, Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate,
-                                                             memory_max=a.memory_max), work=a.work)
+                                                             memory_max=a.memory_max, autoclose=not a.no_autoclose,
+                                                             decoder_threads=a.decoder_threads), work=a.work)
         n, hlg = project_frames(a.project)
         return _verify(out, n, hlg)
     elif a.cmd == "verify":
