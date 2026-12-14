@@ -33,7 +33,7 @@ class Encode:
     lufs: float | None = -14.0      # None: no loudness normalisation
     memory_max: str = "20G"         # safety cap; with autoclose a long 4K edit peaks well under it
     autoclose: bool = True          # close each clip once the play head has passed it (bounded memory)
-    decoder_threads: int | None = None  # MLT_AVFORMAT_THREADS for the source decoders; None = FFmpeg's default
+    decoder_threads: int | None = 2  # MLT_AVFORMAT_THREADS per source decoder; 0/None = FFmpeg's (one per core)
 
 
 def render_copy(project: Path, dst: Path) -> Path:
@@ -132,7 +132,7 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
                              env_extra=env)
     if r.returncode or not video.exists():
         raise SystemExit(f"video render failed (rc {r.returncode}), see {work / 'melt-video.log'} "
-                         "(rc 137 = out of memory: keep autoclose on, set decoder_threads=2, close other apps)")
+                         "(rc 137 = out of memory: keep autoclose on, try --decoder-threads 1, close other apps)")
     dt = time.time() - t0
     log(f"video pass {dt:.0f}s ({n / dt:.1f} fps), peak RSS {peak_rss_gb():.1f} GB")
 

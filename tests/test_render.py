@@ -46,4 +46,4 @@ def test_render_copy_keeps_an_explicit_root_and_does_not_duplicate(tmp_path):
 
 
 def test_defaults_bound_memory():
-    assert Encode().autoclose and Encode().decoder_threads is None
+    assert Encode().autoclose and Encode().decoder_threads == 2

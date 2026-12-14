@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-14
 
 ### Fixed
 - Long renders run at bounded memory. melt kept every clip's decoder open until it exited, so memory grew with
@@ -10,8 +10,9 @@
   autoclose to scrub back).
 
 ### Added
-- `render --decoder-threads N` (`Encode.decoder_threads`): threads per source decoder (`MLT_AVFORMAT_THREADS`);
-  2 roughly halves memory again, at about 10 % less speed on 4K screen clips.
+- `render --decoder-threads N` (`Encode.decoder_threads`, default 2): threads per source decoder
+  (`MLT_AVFORMAT_THREADS`). 2 instead of FFmpeg's one per core cuts memory by about 40 % (6.7 vs 10.9 GB on 4K screen
+  rows) for about 10 % less speed there; `--decoder-threads 0` restores FFmpeg's default.
 - `render --no-autoclose` (`Encode.autoclose=False`) for the old behaviour.
 - `render` logs the video pass's peak RSS; `runtime.run_melt(env_extra=...)`; `render.render_copy()`.
 
