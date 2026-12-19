@@ -108,7 +108,7 @@ def test_auto_jobs_from_free_vram(monkeypatch):
 
     def fake(free):
         return lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=f"{free}\n", stderr="")
-    for free, want in ((6800, 3), (20000, 3), (4000, 2), (1500, 1)):
+    for free, want in ((6473, 3), (20000, 3), (4500, 2), (3000, 1), (1500, 1)):
         monkeypatch.setattr(R.subprocess, "run", fake(free))
         assert R.auto_jobs(log=lambda *_: None) == want
 
@@ -117,3 +117,15 @@ def test_auto_jobs_from_free_vram(monkeypatch):
     monkeypatch.setattr(R.subprocess, "run", missing)
     assert R.auto_jobs(log=lambda *_: None) == 1
     assert R.Encode().jobs == 0  # auto by default
+
+
+def test_auto_jobs_respects_memory_cap(monkeypatch):
+    import subprocess
+    from pymlt_gpu import render as R
+    monkeypatch.setattr(R.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="20000\n", stderr=""))
+    quiet = lambda *_: None  # noqa: E731
+    assert R.auto_jobs(quiet, "20G") == 3
+    assert R.auto_jobs(quiet, "14G") == 2
+    assert R.auto_jobs(quiet, "8G") == 1
+    assert R.auto_jobs(quiet, "infinity") == 3

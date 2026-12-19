@@ -4,7 +4,8 @@
 
 ### Changed
 - `render` keeps the GPU busy: the video pass runs `--jobs` melts at once (default 0 = auto: as many as fit in the
-  free GPU memory at ~1.7 GB each, at most 3; 4 on an 8 GB card was slower than 3), each on pieces of the timeline
+  free GPU memory at ~2 GB each and in `--memory-max` at ~6.5 GB each, at most 3; 4 were slower than 3 on an 8 GB
+  card with the 20G cap, most likely from memory reclaim), each on pieces of the timeline
   (`--chunk-seconds`, default 30, GOP-aligned, smaller pieces at the end), joined with ffmpeg's concat demuxer
   (stream copy). In GPU mode MLT renders every frame on one thread (decode hand-off, CPU filters such as qtcrop and
   dropshadow, GPU<->CPU copies, the movit chain, the 10-bit read-back), so one melt left the GPU 20-30 % busy; MLT's

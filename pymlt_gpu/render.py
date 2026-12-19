@@ -36,7 +36,7 @@ class Encode:
     memory_max: str = "20G"         # safety cap; with autoclose a long 4K edit peaks well under it
     autoclose: bool = True          # close each clip once the play head has passed it (bounded memory)
     decoder_threads: int | None = 2  # MLT_AVFORMAT_THREADS per source decoder; 0/None = FFmpeg's (one per core)
-    jobs: int = 0                   # parallel melt workers in the video pass; 0 = auto (free VRAM, at most 3); 1 = one melt
+    jobs: int = 0                   # parallel melts in the video pass; 0 = auto (free VRAM + RAM cap, at most 3)
     chunk_seconds: float = 30.0     # length of the timeline pieces the workers take in order
     video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
 
@@ -178,13 +178,25 @@ def video_args(src: Path, dst: Path, enc: Encode, hlg: bool, span: tuple[int, in
     return args
 
 
-VRAM_PER_WORKER_MIB = 1700   # measured: 1.6-2.0 GB per 4K60 HLG melt (movit textures + NVENC), RTX 4070 laptop
-MAX_AUTO_JOBS = 3            # 4 was slower than 3 on an 8 GB card (VRAM at its ceiling)
+VRAM_PER_WORKER_MIB = 2000   # measured: ~2.0 GB per 4K60 HLG melt (movit textures + NVENC), RTX 4070 laptop
+RAM_PER_WORKER = 6.5 * 2**30  # measured: 5.3-7.4 GB RSS peak per worker on a 4K60 edit
+MAX_AUTO_JOBS = 3            # 4 was slower than 3 (8 GB card, 20G shared cap; likely RAM reclaim, not proven)
 
 
-def auto_jobs(log=print) -> int:
-    """Workers that fit in the GPU's free memory now (about 1.7 GB each, 512 MB spare), at most 3; 1 without
-    nvidia-smi. A GPU out of memory slows every worker down, so this errs low."""
+def _size_bytes(s: str) -> int | None:
+    """systemd-style size (20G, 512M, 1T or bytes) to bytes; None for anything else (infinity)."""
+    s = s.strip().upper()
+    mult = {"K": 2**10, "M": 2**20, "G": 2**30, "T": 2**40}.get(s[-1:], 1)
+    try:
+        return int(float(s[:-1] if mult > 1 else s) * mult)
+    except (ValueError, OverflowError):
+        return None
+
+
+def auto_jobs(log=print, memory_max: str = "20G") -> int:
+    """Workers that fit both in the GPU's free memory now (about 2 GB each, 150 MB spare) and in the shared memory
+    cap (about 6.5 GB each), at most 3; 1 without nvidia-smi. Too many workers slow every worker down, so this errs
+    low."""
     try:
         r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
                            capture_output=True, text=True, timeout=20)
@@ -192,8 +204,10 @@ def auto_jobs(log=print) -> int:
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         log("video pass: no nvidia-smi, 1 worker")
         return 1
-    jobs = max(1, min(MAX_AUTO_JOBS, (free - 512) // VRAM_PER_WORKER_MIB))
-    log(f"video pass: {free} MiB of GPU memory free -> {jobs} worker{'s' if jobs > 1 else ''}")
+    cap = _size_bytes(memory_max)
+    by_ram = MAX_AUTO_JOBS if cap is None else int(cap // RAM_PER_WORKER)
+    jobs = max(1, min(MAX_AUTO_JOBS, (free - 150) // VRAM_PER_WORKER_MIB, by_ram))
+    log(f"video pass: {free} MiB of GPU memory free, memory cap {memory_max} -> {jobs} worker{'s' if jobs > 1 else ''}")
     return jobs
 
 
@@ -206,7 +220,7 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
     dropshadow, uploads, the movit chain, the 10-bit read-back), so one melt keeps the GPU 20-30 % busy at best, and
     MLT's own parallel mode (real_time=-N) breaks movit ("no conversion from ... to glsl"). Separate processes each
     get their own GL context, decoders and NVENC session. All workers share one memory cap (a systemd slice)."""
-    jobs = enc.jobs or auto_jobs(log)
+    jobs = enc.jobs or auto_jobs(log, enc.memory_max)
     start = window[0] if window else 0
     chunks = [(a + start, b + start) for a, b in plan_chunks(n, jobs, round(enc.chunk_seconds * fps), enc.gop)]
     if len(chunks) == 1:
@@ -247,7 +261,8 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
                     raise SystemExit(f"video piece {i} (frames {span[0]}-{span[1]}) failed: rc {rc}, {got}/{want} "
                                      f"frames, see {cdir / f'{i:04d}.log'} (rc 137 = out of memory: fewer --jobs, "
                                      "--decoder-threads 1, close other apps)")
-                log(f"  piece {i} frames {span[0]}-{span[1]}: {time.time() - t0:.0f}s ({want / (time.time() - t0):.1f} fps)")
+                dt = time.time() - t0
+                log(f"  piece {i} frames {span[0]}-{span[1]}: {dt:.0f}s ({want / dt:.1f} fps)")
     finally:
         for p, *_ in running.values():
             p.terminate()
