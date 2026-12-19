@@ -100,3 +100,20 @@ def test_plan_chunks_gop_aligned_contiguous_and_balanced():
     small = plan_chunks(1500, 3, 1800, 120)     # short edits still give every worker pieces
     assert len(small) >= 3 and small[-1][1] == 1499
     assert plan_chunks(100, 3, 1800, 120) == [(0, 99)]
+
+
+def test_auto_jobs_from_free_vram(monkeypatch):
+    import subprocess
+    from pymlt_gpu import render as R
+
+    def fake(free):
+        return lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=f"{free}\n", stderr="")
+    for free, want in ((6800, 3), (20000, 3), (4000, 2), (1500, 1)):
+        monkeypatch.setattr(R.subprocess, "run", fake(free))
+        assert R.auto_jobs(log=lambda *_: None) == want
+
+    def missing(*a, **k):
+        raise FileNotFoundError("nvidia-smi")
+    monkeypatch.setattr(R.subprocess, "run", missing)
+    assert R.auto_jobs(log=lambda *_: None) == 1
+    assert R.Encode().jobs == 0  # auto by default

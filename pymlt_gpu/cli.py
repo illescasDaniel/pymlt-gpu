@@ -50,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="render the project as is (melt then keeps every clip open: memory grows with the timeline)")
     s.add_argument("--decoder-threads", type=int, default=2, help="threads per source decoder (MLT_AVFORMAT_THREADS, "
                    "default 2); 0 = FFmpeg's default (one per core): about 10%% faster on 4K screen clips, ~60%% more memory")
-    s.add_argument("--jobs", type=int, default=3, help="parallel melt workers in the video pass (default 3; 1 = one "
+    s.add_argument("--jobs", type=int, default=0, help="parallel melt workers in the video pass (default 0 = auto: "
+                   "as many as fit in free GPU memory at ~1.7 GB each, at most 3; 1 = one "
                    "melt for the whole timeline, the 0.2.0 behaviour)")
     s.add_argument("--chunk-seconds", type=float, default=30.0, help="length of the timeline pieces the workers "
                    "render (default 30; rounded to the GOP)")

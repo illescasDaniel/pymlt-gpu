@@ -36,7 +36,7 @@ class Encode:
     memory_max: str = "20G"         # safety cap; with autoclose a long 4K edit peaks well under it
     autoclose: bool = True          # close each clip once the play head has passed it (bounded memory)
     decoder_threads: int | None = 2  # MLT_AVFORMAT_THREADS per source decoder; 0/None = FFmpeg's (one per core)
-    jobs: int = 3                   # parallel melt workers in the video pass (1 = one melt for the whole timeline)
+    jobs: int = 0                   # parallel melt workers in the video pass; 0 = auto (free VRAM, at most 3); 1 = one melt
     chunk_seconds: float = 30.0     # length of the timeline pieces the workers take in order
     video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
 
@@ -178,6 +178,25 @@ def video_args(src: Path, dst: Path, enc: Encode, hlg: bool, span: tuple[int, in
     return args
 
 
+VRAM_PER_WORKER_MIB = 1700   # measured: 1.6-2.0 GB per 4K60 HLG melt (movit textures + NVENC), RTX 4070 laptop
+MAX_AUTO_JOBS = 3            # 4 was slower than 3 on an 8 GB card (VRAM at its ceiling)
+
+
+def auto_jobs(log=print) -> int:
+    """Workers that fit in the GPU's free memory now (about 1.7 GB each, 512 MB spare), at most 3; 1 without
+    nvidia-smi. A GPU out of memory slows every worker down, so this errs low."""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=20)
+        free = int(r.stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        log("video pass: no nvidia-smi, 1 worker")
+        return 1
+    jobs = max(1, min(MAX_AUTO_JOBS, (free - 512) // VRAM_PER_WORKER_MIB))
+    log(f"video pass: {free} MiB of GPU memory free -> {jobs} worker{'s' if jobs > 1 else ''}")
+    return jobs
+
+
 def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, work: Path, env: dict | None,
                fps: float, log=print, window: tuple[int, int] | None = None) -> None:
     """The GPU video pass: one melt for the whole timeline (jobs=1), or `jobs` melts at once, each rendering
@@ -187,8 +206,9 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
     dropshadow, uploads, the movit chain, the 10-bit read-back), so one melt keeps the GPU 20-30 % busy at best, and
     MLT's own parallel mode (real_time=-N) breaks movit ("no conversion from ... to glsl"). Separate processes each
     get their own GL context, decoders and NVENC session. All workers share one memory cap (a systemd slice)."""
+    jobs = enc.jobs or auto_jobs(log)
     start = window[0] if window else 0
-    chunks = [(a + start, b + start) for a, b in plan_chunks(n, enc.jobs, round(enc.chunk_seconds * fps), enc.gop)]
+    chunks = [(a + start, b + start) for a, b in plan_chunks(n, jobs, round(enc.chunk_seconds * fps), enc.gop)]
     if len(chunks) == 1:
         span = window
         with open(work / "melt-video.log", "w") as lf:
@@ -201,13 +221,13 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
 
     cdir = Path(tempfile.mkdtemp(prefix="chunks-", dir=work))  # fresh per run: logs of earlier runs stay
     unit = runtime.memory_slice(f"pymlt-gpu-{os.getpid()}", enc.memory_max)
-    log(f"video pass: {len(chunks)} pieces of {chunks[0][1] - chunks[0][0] + 1} frames, {enc.jobs} parallel workers")
+    log(f"video pass: {len(chunks)} pieces of {chunks[0][1] - chunks[0][0] + 1} frames, {jobs} parallel workers")
     pending = list(enumerate(chunks))
     running: dict[int, tuple] = {}
     files = [cdir / f"{i:04d}.mp4" for i in range(len(chunks))]
     try:
         while pending or running:
-            while pending and len(running) < enc.jobs:
+            while pending and len(running) < jobs:
                 i, span = pending.pop(0)
                 lf = open(cdir / f"{i:04d}.log", "w")
                 p = runtime.popen_melt(d, video_args(src, files[i], enc, hlg, span), slice_unit=unit,
