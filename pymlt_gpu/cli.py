@@ -109,7 +109,8 @@ def main(argv: list[str] | None = None) -> int:
                                                              decoder_threads=a.decoder_threads, jobs=a.jobs,
                                                              chunk_seconds=a.chunk_seconds,
                                                              video_only=not a.with_audio_in_video_pass), work=a.work,
-                     frames=tuple(int(x) for x in a.frames.split(":")) if a.frames else None)
+                     frames=tuple(int(x) for x in a.frames.split(":")) if a.frames else None,
+                     log=lambda *m: print(*m, flush=True))
         n, hlg = project_frames(a.project)
         if a.frames:
             f0, f1 = (int(x) for x in a.frames.split(":"))
