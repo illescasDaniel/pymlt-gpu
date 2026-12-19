@@ -10,9 +10,11 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import resource
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -34,9 +36,12 @@ class Encode:
     memory_max: str = "20G"         # safety cap; with autoclose a long 4K edit peaks well under it
     autoclose: bool = True          # close each clip once the play head has passed it (bounded memory)
     decoder_threads: int | None = 2  # MLT_AVFORMAT_THREADS per source decoder; 0/None = FFmpeg's (one per core)
+    jobs: int = 3                   # parallel melt workers in the video pass (1 = one melt for the whole timeline)
+    chunk_seconds: float = 30.0     # length of the timeline pieces the workers take in order
+    video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
 
 
-def render_copy(project: Path, dst: Path) -> Path:
+def render_copy(project: Path, dst: Path, video_only: bool = False, autoclose: bool = True) -> Path:
     """The copy of `project` that melt renders: every playlist gets `autoclose=1`, and `<mlt root>` points at the
     project's folder so relative resources still resolve from `dst`.
 
@@ -44,12 +49,19 @@ def render_copy(project: Path, dst: Path) -> Path:
     grows with every clip the play head reaches: a 41186-frame 4K edit with 188 producers hit a 20 GB cap at frame
     7607. With it, MLT's playlist closes the clips behind the play head (it only works for sequential playback, which
     is what a render is) and memory stays flat. Shotcut itself must not get this property (it breaks scrubbing back),
-    so it is added to the render copy only. Output is bit-identical."""
+    so it is added to the render copy only. Output is bit-identical.
+
+    video_only=True is the copy for the video pass, whose audio is thrown away (`an=1`) but which MLT still computes:
+    the `multi` consumer behind `qglsl` pulls every frame's audio on the one render thread (decode, mix, rnnoise).
+    The audio-only tracks (`hide="video"`) become one blank of the same length (track indices, and so the
+    transitions, stay the same) and every avformat producer gets `audio_index=-1`. The video is bit-identical."""
     tree = ET.parse(project)
     root = tree.getroot()
     if not root.get("root"):
         root.set("root", str(project.resolve().parent))
-    for pl in root.iter("playlist"):
+    if video_only:
+        _strip_audio(root)
+    for pl in (root.iter("playlist") if autoclose else ()):
         props = {p.get("name"): p for p in pl.findall("property")}
         if "autoclose" in props:
             props["autoclose"].text = "1"
@@ -60,6 +72,39 @@ def render_copy(project: Path, dst: Path) -> Path:
             pl.insert(0, e)
     tree.write(dst, encoding="utf-8", xml_declaration=True)
     return dst
+
+
+def _strip_audio(root: ET.Element) -> None:
+    playlists = {pl.get("id"): pl for pl in root.iter("playlist")}
+    for tr in root.iter("tractor"):
+        for t in tr.findall("track"):
+            pl = playlists.get(t.get("producer"))
+            if pl is None or t.get("hide") not in ("video", "both"):
+                continue
+            length = 0
+            for e in list(pl):
+                if e.tag == "blank":
+                    length += int(e.get("length"))
+                elif e.tag == "entry":
+                    length += int(e.get("out")) - int(e.get("in")) + 1
+                else:
+                    continue
+                pl.remove(e)
+            if length:
+                ET.SubElement(pl, "blank", length=str(length))
+    for p in list(root.iter("producer")) + list(root.iter("chain")):
+        props = {q.get("name"): q for q in p.findall("property")}
+        svc = props.get("mlt_service")
+        if svc is None or not (svc.text or "").startswith("avformat"):
+            continue
+        if "audio_index" in props:
+            props["audio_index"].text = "-1"
+        else:
+            e = ET.SubElement(p, "property", name="audio_index")
+            e.text = "-1"
+            # properties first: keep the new one before the producer's filters
+            p.remove(e)
+            p.insert(len(p.findall("property")), e)
 
 
 def peak_rss_gb() -> float:
@@ -83,8 +128,123 @@ def loudness(path: Path) -> tuple[float, float]:
     return i, float(m.group(1)) if m else float("nan")
 
 
+def project_fps(path: Path) -> float:
+    prof = ET.parse(path).getroot().find("profile")
+    if prof is None:
+        return 60.0
+    return int(prof.get("frame_rate_num", 60)) / int(prof.get("frame_rate_den", 1))
+
+
+def plan_chunks(n: int, jobs: int, chunk_frames: int, gop: int) -> list[tuple[int, int]]:
+    """Split frames 0..n-1 into contiguous [in, out] pieces for `jobs` parallel workers.
+
+    One piece when jobs <= 1. Otherwise pieces of about chunk_frames, a multiple of the GOP so the concatenated
+    stream has its keyframes where a single pass puts them, and never fewer than 2 * jobs pieces (the rows of an edit
+    render at very different speeds, so small pieces taken in order keep every worker busy to the end)."""
+    if jobs <= 1 or n <= gop:
+        return [(0, n - 1)]
+    size = min(chunk_frames, -(-n // (2 * jobs)))
+    size = max(gop, -(-size // gop) * gop)
+    return [(a, min(a + size, n) - 1) for a in range(0, n, size)]
+
+
+def count_frames(path: Path) -> int:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+                        "stream=nb_read_packets", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip().split(",")[0])
+    except ValueError:
+        return -1
+
+
+def video_args(src: Path, dst: Path, enc: Encode, hlg: bool, span: tuple[int, int] | None = None) -> list[str]:
+    args = [str(src)]
+    if span:
+        args += [f"in={span[0]}", f"out={span[1]}"]
+    args += ["-consumer", "qglsl", f"0=avformat:{dst}", "terminate_on_pause=1", "real_time=-1",
+             "0.mlt_image_format=yuv420p10", "0.f=mp4", "0.an=1", f"0.vcodec={enc.vcodec}", "0.pix_fmt=p010le",
+             f"0.preset={enc.preset}", "0.tune=hq", "0.rc=vbr", f"0.cq={enc.cq}", f"0.g={enc.gop}"]
+    if hlg:
+        # Never add colorspace=2020 here: it resets the profile to PAL and leaks memory with audio.
+        args += ["0.color_primaries=bt2020", "0.color_trc=arib-std-b67"]
+    return args
+
+
+def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, work: Path, env: dict | None,
+               fps: float, log=print, window: tuple[int, int] | None = None) -> None:
+    """The GPU video pass: one melt for the whole timeline (jobs=1), or `jobs` melts at once, each rendering
+    pieces of the timeline (in/out) to its own file, joined losslessly with ffmpeg's concat demuxer.
+
+    Why parallel: in GPU mode MLT renders every frame on one thread (decode hand-off, CPU filters such as qtcrop and
+    dropshadow, uploads, the movit chain, the 10-bit read-back), so one melt keeps the GPU 20-30 % busy at best, and
+    MLT's own parallel mode (real_time=-N) breaks movit ("no conversion from ... to glsl"). Separate processes each
+    get their own GL context, decoders and NVENC session. All workers share one memory cap (a systemd slice)."""
+    start = window[0] if window else 0
+    chunks = [(a + start, b + start) for a, b in plan_chunks(n, enc.jobs, round(enc.chunk_seconds * fps), enc.gop)]
+    if len(chunks) == 1:
+        span = window
+        with open(work / "melt-video.log", "w") as lf:
+            r = runtime.run_melt(d, video_args(src, video, enc, hlg, span), memory_max=enc.memory_max, stdout=lf,
+                                 stderr=subprocess.STDOUT, env_extra=env)
+        if r.returncode or not video.exists():
+            raise SystemExit(f"video render failed (rc {r.returncode}), see {work / 'melt-video.log'} "
+                             "(rc 137 = out of memory: keep autoclose on, try --decoder-threads 1, close other apps)")
+        return
+
+    cdir = Path(tempfile.mkdtemp(prefix="chunks-", dir=work))  # fresh per run: logs of earlier runs stay
+    unit = runtime.memory_slice(f"pymlt-gpu-{os.getpid()}", enc.memory_max)
+    log(f"video pass: {len(chunks)} pieces of {chunks[0][1] - chunks[0][0] + 1} frames, {enc.jobs} parallel workers")
+    pending = list(enumerate(chunks))
+    running: dict[int, tuple] = {}
+    files = [cdir / f"{i:04d}.mp4" for i in range(len(chunks))]
+    try:
+        while pending or running:
+            while pending and len(running) < enc.jobs:
+                i, span = pending.pop(0)
+                lf = open(cdir / f"{i:04d}.log", "w")
+                p = runtime.popen_melt(d, video_args(src, files[i], enc, hlg, span), slice_unit=unit,
+                                       memory_max=enc.memory_max, stdout=lf, stderr=subprocess.STDOUT,
+                                       env_extra=env)
+                running[i] = (p, files[i], span, lf, time.time())
+            time.sleep(0.5)
+            for i, (p, f, span, lf, t0) in list(running.items()):
+                rc = p.poll()
+                if rc is None:
+                    continue
+                lf.close()
+                del running[i]
+                want = span[1] - span[0] + 1
+                got = count_frames(f) if f.exists() else -1
+                if rc or got != want:
+                    raise SystemExit(f"video piece {i} (frames {span[0]}-{span[1]}) failed: rc {rc}, {got}/{want} "
+                                     f"frames, see {cdir / f'{i:04d}.log'} (rc 137 = out of memory: fewer --jobs, "
+                                     "--decoder-threads 1, close other apps)")
+                log(f"  piece {i} frames {span[0]}-{span[1]}: {time.time() - t0:.0f}s ({want / (time.time() - t0):.1f} fps)")
+    finally:
+        for p, *_ in running.values():
+            p.terminate()
+        for p, *_ in running.values():
+            p.wait()
+        peak = runtime.slice_memory_peak(unit)
+        if unit:
+            subprocess.run(["systemctl", "--user", "revert", unit], capture_output=True)
+    if peak:
+        log(f"video pass: peak memory of all workers {peak:.1f} GB")
+    lst = cdir / "list.txt"
+    lst.write_text("".join(f"file '{f}'\n" for f in files))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-map", "0:v:0",
+                    "-c", "copy", str(video)], check=True)
+    got = count_frames(video)
+    if got != n:
+        raise SystemExit(f"joined video has {got} frames, expected {n}")
+    for f in files:
+        f.unlink()
+
+
 def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = Encode(),
-           work: Path | None = None, skip_validate: bool = False, log=print) -> Path:
+           work: Path | None = None, skip_validate: bool = False, log=print,
+           frames: tuple[int, int] | None = None) -> Path:
+    """frames=(first, last): render only that window of the timeline (a quick check; loudness is measured on it)."""
     project, out = project.resolve(), out.resolve()
     if out.exists():
         raise SystemExit(f"refusing to overwrite {out}")
@@ -92,6 +252,10 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
     work = (work or out.parent / f".{out.stem}.work").resolve()
     work.mkdir(parents=True, exist_ok=True)
     n, hlg = project_frames(project)
+    if frames:
+        if not 0 <= frames[0] <= frames[1] < n:
+            raise SystemExit(f"frames {frames[0]}-{frames[1]} outside the project's 0-{n - 1}")
+        n = frames[1] - frames[0] + 1
     log(f"== {project.name}: {n} frames, {'HLG' if hlg else 'SDR'} -> {out}")
 
     if not skip_validate:
@@ -103,38 +267,37 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
                 log("ERROR " + e)
             raise SystemExit("validation failed")
 
-    src = render_copy(project, work / f"{project.stem}.render.mlt") if enc.autoclose else project
+    src = render_copy(project, work / f"{project.stem}.render.mlt", autoclose=enc.autoclose)
+    vsrc = render_copy(project, work / f"{project.stem}.video.mlt", video_only=True,
+                       autoclose=enc.autoclose) if enc.video_only else src
+    span = [f"in={frames[0]}", f"out={frames[1]}"] if frames else []
     env = {"MLT_AVFORMAT_THREADS": str(enc.decoder_threads)} if enc.decoder_threads else None
 
+    # The audio pass (CPU only) runs while the GPU renders the video.
     wav = work / "audio.wav"
     t0 = time.time()
-    r = runtime.run_melt(d, [str(src), "-consumer", f"avformat:{wav}", "video_off=1", "vn=1",
-                             "acodec=pcm_s24le", "ar=48000", "channels=2"], capture_output=True, text=True,
-                         env_extra=env)
-    if r.returncode or not wav.exists():
-        raise SystemExit(f"audio pass failed:\n{r.stderr[-2000:]}")
+    alog = open(work / "melt-audio.log", "w")
+    audio = runtime.popen_melt(d, [str(src)] + span + ["-consumer", f"avformat:{wav}", "video_off=1", "vn=1",
+                                   "acodec=pcm_s24le", "ar=48000", "channels=2"], stdout=alog,
+                               stderr=subprocess.STDOUT, env_extra=env)
+    video = work / "video.mp4"
+    try:
+        video_pass(d, vsrc, video, n, hlg, enc, work, env, project_fps(project), log, frames)
+    except BaseException:
+        audio.terminate()
+        audio.wait()
+        raise
+    dt = time.time() - t0
+    log(f"video pass {dt:.0f}s ({n / dt:.1f} fps), peak RSS {peak_rss_gb():.1f} GB")
+    rc = audio.wait()
+    alog.close()
+    if rc or not wav.exists():
+        raise SystemExit(f"audio pass failed (rc {rc}), see {work / 'melt-audio.log'}")
     gain = 0.0
     if enc.lufs is not None:
         i, _ = loudness(wav)
         gain = round(enc.lufs - i, 2)
-        log(f"audio pass {time.time() - t0:.0f}s: {i} LUFS -> gain {gain:+.2f} dB")
-
-    video = work / "video.mp4"
-    args = [str(src), "-consumer", "qglsl", f"0=avformat:{video}", "terminate_on_pause=1", "real_time=-1",
-            "0.mlt_image_format=yuv420p10", "0.f=mp4", "0.an=1", f"0.vcodec={enc.vcodec}", "0.pix_fmt=p010le",
-            f"0.preset={enc.preset}", "0.tune=hq", "0.rc=vbr", f"0.cq={enc.cq}", f"0.g={enc.gop}"]
-    if hlg:
-        # Never add colorspace=2020 here: it resets the profile to PAL and leaks memory with audio.
-        args += ["0.color_primaries=bt2020", "0.color_trc=arib-std-b67"]
-    t0 = time.time()
-    with open(work / "melt-video.log", "w") as lf:
-        r = runtime.run_melt(d, args, memory_max=enc.memory_max, stdout=lf, stderr=subprocess.STDOUT,
-                             env_extra=env)
-    if r.returncode or not video.exists():
-        raise SystemExit(f"video render failed (rc {r.returncode}), see {work / 'melt-video.log'} "
-                         "(rc 137 = out of memory: keep autoclose on, try --decoder-threads 1, close other apps)")
-    dt = time.time() - t0
-    log(f"video pass {dt:.0f}s ({n / dt:.1f} fps), peak RSS {peak_rss_gb():.1f} GB")
+        log(f"audio pass done {time.time() - t0:.0f}s after the start: {i} LUFS -> gain {gain:+.2f} dB")
 
     cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
            "-frames:v", str(n), "-c:v", "copy"]

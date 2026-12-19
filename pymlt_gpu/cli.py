@@ -50,6 +50,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="render the project as is (melt then keeps every clip open: memory grows with the timeline)")
     s.add_argument("--decoder-threads", type=int, default=2, help="threads per source decoder (MLT_AVFORMAT_THREADS, "
                    "default 2); 0 = FFmpeg's default (one per core): about 10%% faster on 4K screen clips, ~60%% more memory")
+    s.add_argument("--jobs", type=int, default=3, help="parallel melt workers in the video pass (default 3; 1 = one "
+                   "melt for the whole timeline, the 0.2.0 behaviour)")
+    s.add_argument("--chunk-seconds", type=float, default=30.0, help="length of the timeline pieces the workers "
+                   "render (default 30; rounded to the GOP)")
+    s.add_argument("--with-audio-in-video-pass", action="store_true", help="render the video pass from the full "
+                   "project (0.2.0 behaviour; by default the audio tracks are left out of it, the video is the same)")
+    s.add_argument("--frames", help="FIRST:LAST: render only that window of the timeline (frame numbers)")
     s.add_argument("--work", type=Path)
 
     s = sub.add_parser("verify", help="check a rendered file: HDR tags + colr box, frames, loudness")
@@ -98,8 +105,14 @@ def main(argv: list[str] | None = None) -> int:
         lufs = None if a.lufs != a.lufs else a.lufs
         out = render(a.project, a.out, a.mlt_dir, Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate,
                                                              memory_max=a.memory_max, autoclose=not a.no_autoclose,
-                                                             decoder_threads=a.decoder_threads), work=a.work)
+                                                             decoder_threads=a.decoder_threads, jobs=a.jobs,
+                                                             chunk_seconds=a.chunk_seconds,
+                                                             video_only=not a.with_audio_in_video_pass), work=a.work,
+                     frames=tuple(int(x) for x in a.frames.split(":")) if a.frames else None)
         n, hlg = project_frames(a.project)
+        if a.frames:
+            f0, f1 = (int(x) for x in a.frames.split(":"))
+            n = f1 - f0 + 1
         return _verify(out, n, hlg)
     elif a.cmd == "verify":
         n, hlg = project_frames(a.project) if a.project else (None, not a.sdr)

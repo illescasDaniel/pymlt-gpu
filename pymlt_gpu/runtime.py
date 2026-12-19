@@ -34,6 +34,10 @@ def melt_env(d: Path) -> dict:
         "FREI0R_PATH": str(b / "lib/frei0r-1"), "LADSPA_PATH": str(b / "lib/ladspa"),
         "QT_PLUGIN_PATH": str(b / "lib/qt6"), "QML2_IMPORT_PATH": str(b / "lib/qml"),
     })
+    # A folder of MLT modules to use instead of the AppImage's (e.g. its modules symlinked plus a patched
+    # libmltqt6.so built for the same Qt); the metadata (MLT_DATA) stays the AppImage's.
+    if os.environ.get("PYMLT_GPU_MLT_MODULES"):
+        env["MLT_REPOSITORY"] = os.environ["PYMLT_GPU_MLT_MODULES"]
     # Wayland gives movit a GLSL ES context in which its resample shader fails to compile on NVIDIA
     # ("reserved word sample"); XWayland/GLX gives desktop GL, which works.
     env.setdefault("QT_QPA_PLATFORM", "xcb")
@@ -58,6 +62,41 @@ def run_melt(d: Path, args: list[str], memory_max: str | None = None, env_extra:
     env = melt_env(d)
     env.update(env_extra or {})
     return subprocess.run(cmd, env=env, **kw)
+
+
+def memory_slice(name: str, memory_max: str) -> str | None:
+    """A systemd user slice capped at memory_max (swap off) for several melt processes to share, or None without
+    systemd. One cap for all the parallel workers of a render, so N workers can't take N times the cap."""
+    if not shutil.which("systemd-run") or not shutil.which("systemctl"):
+        return None
+    unit = f"{name}.slice"
+    r = subprocess.run(["systemctl", "--user", "set-property", "--runtime", unit, f"MemoryMax={memory_max}",
+                        "MemorySwapMax=0"], capture_output=True, text=True)
+    return unit if r.returncode == 0 else None
+
+
+def slice_memory_peak(unit: str | None) -> float | None:
+    """Peak memory (GB) of everything that ran in the slice since it was created, if cgroup v2 reports it."""
+    if not unit:
+        return None
+    r = subprocess.run(["systemctl", "--user", "show", unit, "-p", "MemoryPeak", "--value"], capture_output=True,
+                       text=True)
+    v = r.stdout.strip()
+    return int(v) / 1024**3 if v.isdigit() else None
+
+
+def popen_melt(d: Path, args: list[str], slice_unit: str | None = None, memory_max: str | None = None,
+               env_extra: dict | None = None, **kw) -> subprocess.Popen:
+    """Start melt without waiting: in `slice_unit` (shared cap, see memory_slice) or in its own scope capped at
+    memory_max, like run_melt."""
+    cmd = melt_cmd(d) + args
+    if slice_unit:
+        cmd = ["systemd-run", "--user", "--scope", "-q", f"--slice={slice_unit}"] + cmd
+    elif memory_max and shutil.which("systemd-run"):
+        cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={memory_max}", "-p", "MemorySwapMax=0"] + cmd
+    env = melt_env(d)
+    env.update(env_extra or {})
+    return subprocess.Popen(cmd, env=env, **kw)
 
 
 def setup(appimage: Path, into: Path) -> Path:

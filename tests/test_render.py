@@ -47,3 +47,56 @@ def test_render_copy_keeps_an_explicit_root_and_does_not_duplicate(tmp_path):
 
 def test_defaults_bound_memory():
     assert Encode().autoclose and Encode().decoder_threads == 2
+
+
+def av_project(tmp_path):
+    p = Project()
+    cam = p.video_track("camera")
+    cam.add("cam.mov", start=0, duration=2, filters=[F.rect(0, 0, 3840, 2160)])
+    voice = p.audio_track("voice")
+    voice.add("voice.wav", start=0.5, duration=1)
+    (tmp_path / "edit").mkdir()
+    return p.save(tmp_path / "edit" / "av.mlt")
+
+
+def test_video_only_copy_blanks_audio_tracks_and_keeps_track_indices(tmp_path):
+    src = av_project(tmp_path)
+    orig = ET.parse(src).getroot()
+    root = ET.parse(render_copy(src, tmp_path / "v.mlt", video_only=True)).getroot()
+    tracks = lambda r: [(t.get("producer"), t.get("hide")) for t in r.iter("track")]  # noqa: E731
+    assert tracks(root) == tracks(orig)
+    assert [t.attrib for t in root.iter("transition")] == [t.attrib for t in orig.iter("transition")]
+    pls = {pl.get("id"): pl for pl in root.iter("playlist")}
+    hidden = [t.get("producer") for t in root.iter("track") if t.get("hide") == "video"]
+    assert hidden
+    for h in hidden:
+        kids = [e for e in pls[h] if e.tag in ("entry", "blank")]
+        assert [e.tag for e in kids] == ["blank"] and kids[0].get("length") == str(30 + 60)
+    for p in root.iter("producer"):
+        pr = props(p)
+        if (pr.get("mlt_service") or "").startswith("avformat"):
+            assert pr.get("audio_index") == "-1"
+    # the video track is untouched
+    vid = [t.get("producer") for t in root.iter("track") if t.get("hide") is None and t.get("producer") in pls]
+    for v in vid:
+        assert [e.attrib for e in pls[v] if e.tag == "entry"] == \
+               [e.attrib for e in {pl.get("id"): pl for pl in orig.iter("playlist")}[v] if e.tag == "entry"]
+
+
+def test_render_copy_without_autoclose(tmp_path):
+    src = project(tmp_path)
+    root = ET.parse(render_copy(src, tmp_path / "n.mlt", autoclose=False)).getroot()
+    assert root.find(".//playlist/property[@name='autoclose']") is None
+    assert root.get("root") == str(src.parent)
+
+
+def test_plan_chunks_gop_aligned_contiguous_and_balanced():
+    from pymlt_gpu.render import plan_chunks
+    assert plan_chunks(53917, 1, 1800, 120) == [(0, 53916)]
+    c = plan_chunks(53917, 3, 1800, 120)
+    assert c[0] == (0, 1799) and c[-1][1] == 53916
+    assert all(b[0] == a[1] + 1 for a, b in zip(c, c[1:]))
+    assert all((x[1] - x[0] + 1) % 120 == 0 for x in c[:-1])
+    small = plan_chunks(1500, 3, 1800, 120)     # short edits still give every worker pieces
+    assert len(small) >= 3 and small[-1][1] == 1499
+    assert plan_chunks(100, 3, 1800, 120) == [(0, 99)]
