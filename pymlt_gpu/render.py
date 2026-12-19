@@ -136,16 +136,24 @@ def project_fps(path: Path) -> float:
 
 
 def plan_chunks(n: int, jobs: int, chunk_frames: int, gop: int) -> list[tuple[int, int]]:
-    """Split frames 0..n-1 into contiguous [in, out] pieces for `jobs` parallel workers.
+    """Split frames 0..n-1 into contiguous [in, out] pieces for `jobs` parallel workers, taken in order.
 
-    One piece when jobs <= 1. Otherwise pieces of about chunk_frames, a multiple of the GOP so the concatenated
-    stream has its keyframes where a single pass puts them, and never fewer than 2 * jobs pieces (the rows of an edit
-    render at very different speeds, so small pieces taken in order keep every worker busy to the end)."""
+    One piece when jobs <= 1. Otherwise pieces of about chunk_frames, never fewer than 2 * jobs of them, each a
+    multiple of the GOP (the joined stream then has its keyframes where a single pass puts them). The last
+    2 * jobs pieces are a quarter of that size: rows of an edit render at very different speeds, and small pieces at
+    the end keep every worker busy until the last frame instead of one worker finishing a long piece alone."""
     if jobs <= 1 or n <= gop:
         return [(0, n - 1)]
-    size = min(chunk_frames, -(-n // (2 * jobs)))
-    size = max(gop, -(-size // gop) * gop)
-    return [(a, min(a + size, n) - 1) for a in range(0, n, size)]
+    up = lambda f: max(gop, -(-f // gop) * gop)  # noqa: E731
+    size = up(min(chunk_frames, -(-n // (2 * jobs))))
+    small = up(size // 4)
+    tail = min(n, 2 * jobs * small)
+    out, a = [], 0
+    while a < n:
+        step = size if a + size <= n - tail else small
+        out.append((a, min(a + step, n) - 1))
+        a += step
+    return out
 
 
 def count_frames(path: Path) -> int:

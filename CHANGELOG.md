@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.0] - unreleased
+
+### Changed
+- `render` keeps the GPU busy: the video pass runs `--jobs` melts at once (default 3), each on pieces of the timeline
+  (`--chunk-seconds`, default 30, GOP-aligned, smaller pieces at the end), joined with ffmpeg's concat demuxer
+  (stream copy). In GPU mode MLT renders every frame on one thread (decode hand-off, CPU filters such as qtcrop and
+  dropshadow, GPU<->CPU copies, the movit chain, the 10-bit read-back), so one melt left the GPU 20-30 % busy; MLT's
+  own parallel mode (`real_time=-2`) breaks movit. Each worker has its own GL context, decoders and NVENC session;
+  all of them share one memory cap (a systemd slice, `--memory-max`). Each worker needs about 2 GB of VRAM.
+  `--jobs 1` is the single-melt render of 0.2.0.
+- The video pass renders a copy of the project without the audio tracks (audio-only tracks become one blank of the
+  same length, `audio_index=-1` on every avformat producer): the `multi` consumer behind `qglsl` pulled and processed
+  every frame's audio (decode, mix, rnnoise) on the render thread although it was thrown away. Bit-identical video.
+  `--with-audio-in-video-pass` for the old behaviour.
+- The audio pass runs on the CPU while the GPU renders the video, instead of before it.
+
+### Added
+- `render --frames FIRST:LAST` renders only that window of the timeline (quick checks of a row).
+- `PYMLT_GPU_MLT_MODULES`: a folder of MLT modules to use instead of the AppImage's (e.g. a patched libmltqt6.so).
+- `render.plan_chunks()`, `render.video_pass()`, `render.render_copy(video_only=..., autoclose=...)`,
+  `runtime.popen_melt()`, `runtime.memory_slice()`.
+
+
 ## [0.2.0] - 2026-12-14
 
 ### Fixed
