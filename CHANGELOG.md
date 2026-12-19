@@ -23,7 +23,9 @@
 
 ### Added
 - `render --frames FIRST:LAST` renders only that window of the timeline (quick checks of a row).
-- `PYMLT_GPU_MLT_MODULES`: a folder of MLT modules to use instead of the AppImage's (e.g. a patched libmltqt6.so).
+- `PYMLT_GPU_MLT_MODULES`: a folder of MLT modules to use instead of the AppImage's, e.g. a libmltqt6.so built from
+  the patched MLT at https://github.com/illescasDaniel/mlt (branch `perf/qt-bbox`: qtcrop and dropshadow work on the
+  layer's area instead of the whole frame; bit-exact, about 1.25x per melt on presenter rows) until MLT/Shotcut ship it.
 - `render.plan_chunks()`, `render.video_pass()`, `render.render_copy(video_only=..., autoclose=...)`,
   `runtime.popen_melt()`, `runtime.memory_slice()`.
 
