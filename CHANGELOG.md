@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-20
 
 ### Changed
 - `render` keeps the GPU busy: the video pass runs `--jobs` melts at once (default 0 = auto: as many as fit in the
@@ -22,7 +22,7 @@
 - Render log lines are flushed as they happen (a redirected log showed nothing until the end).
 
 ### Added
-- A melty prefix as the runtime, instead of the Shotcut AppImage: melt, MLT, movit, Qt and FFmpeg (NVENC, libopus)
+- A [melty](https://github.com/illescasDaniel/melty) prefix (v0.1.0) as the runtime, instead of the Shotcut AppImage: melt, MLT, movit, Qt and FFmpeg (NVENC, libopus)
   built from pinned sources into one relocatable folder (layout `bin/melt`, `lib/mlt-7`, `share/mlt-7`).
   `PYMLT_GPU_PREFIX=<prefix>` or `--mlt-prefix <prefix>`; `--mlt-dir`/`PYMLT_GPU_DIR` accept either layout too.
   With a prefix, its `bin/ffmpeg` and `bin/ffprobe` run the join, the Opus mux, the loudness measurement and

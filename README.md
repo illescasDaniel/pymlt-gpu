@@ -31,7 +31,8 @@ python examples/talking_head.py --camera cam.mov --cut 2:9 --cut 15:24 --out dem
 pymlt-gpu render demo.mlt demo.mp4
 ```
 
-Or run on a melty prefix (the same stack built from pinned sources, FFmpeg CLI included) instead of the AppImage:
+Or run on a [melty](https://github.com/illescasDaniel/melty) prefix (the same stack built from pinned sources, FFmpeg CLI
+included; download `melty-<version>-linux-x86_64.tar.zst` from its [releases](https://github.com/illescasDaniel/melty/releases)):
 `pymlt-gpu setup --prefix-tarball melty-<version>-linux-x86_64.tar.zst`, then `export PYMLT_GPU_PREFIX=<printed path>`
 (or `--mlt-prefix <path>`).
 
