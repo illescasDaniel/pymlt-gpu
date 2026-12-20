@@ -120,7 +120,7 @@ def project_frames(path: Path) -> tuple[int, bool]:
 
 
 def loudness(path: Path) -> tuple[float, float]:
-    e = subprocess.run(["ffmpeg", "-nostats", "-i", str(path), "-map", "0:a:0", "-af", "ebur128=peak=true",
+    e = subprocess.run([runtime.tool("ffmpeg"), "-nostats", "-i", str(path), "-map", "0:a:0", "-af", "ebur128=peak=true",
                         "-f", "null", "-"], capture_output=True, text=True).stderr
     summary = e[e.rfind("Summary:"):]
     i = float(re.search(r"I:\s+(-?[\d.]+) LUFS", summary).group(1))
@@ -157,7 +157,7 @@ def plan_chunks(n: int, jobs: int, chunk_frames: int, gop: int) -> list[tuple[in
 
 
 def count_frames(path: Path) -> int:
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+    r = subprocess.run([runtime.tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
                         "stream=nb_read_packets", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
     try:
         return int(r.stdout.strip().split(",")[0])
@@ -275,7 +275,7 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
         log(f"video pass: peak memory of all workers {peak:.1f} GB")
     lst = cdir / "list.txt"
     lst.write_text("".join(f"file '{f}'\n" for f in files))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-map", "0:v:0",
+    subprocess.run([runtime.tool("ffmpeg"), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-map", "0:v:0",
                     "-c", "copy", str(video)], check=True)
     got = count_frames(video)
     if got != n:
@@ -342,7 +342,7 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
         gain = round(enc.lufs - i, 2)
         log(f"audio pass done {time.time() - t0:.0f}s after the start: {i} LUFS -> gain {gain:+.2f} dB")
 
-    cmd = ["ffmpeg", "-v", "error", "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
+    cmd = [runtime.tool("ffmpeg"), "-v", "error", "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
            "-frames:v", str(n), "-c:v", "copy"]
     if gain:
         cmd += ["-af", f"volume={gain}dB"]

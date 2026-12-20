@@ -18,19 +18,24 @@ def to709(src: Path, dst: Path) -> None:
     tin=bt709 mirrors the curve movit uses, so the round trip is exact; alpha is kept."""
     vf = ("zscale=pin=bt2020:tin=bt709:min=bt2020nc:rin=tv:p=bt709:t=bt709:m=bt2020nc:r=tv,format=yuva444p12le,"
           "setparams=color_primaries=bt709:color_trc=arib-std-b67:colorspace=bt2020nc")
-    subprocess.run(["ffmpeg", "-v", "error", "-n", "-i", str(src), "-vf", vf, "-c:v", "prores_ks", "-profile:v", "4444",
+    subprocess.run([runtime.tool("ffmpeg"), "-v", "error", "-n", "-i", str(src), "-vf", vf, "-c:v", "prores_ks", "-profile:v", "4444",
                     "-pix_fmt", "yuva444p12le", "-color_primaries", "bt709", "-color_trc", "arib-std-b67",
                     "-colorspace", "bt2020nc", "-an", str(dst)], check=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pymlt-gpu", description=__doc__)
-    ap.add_argument("--mlt-dir", help="extracted Shotcut AppImage (squashfs-root); default $PYMLT_GPU_DIR")
+    ap.add_argument("--mlt-dir", help="extracted Shotcut AppImage (squashfs-root) or melty prefix; default "
+                    "$PYMLT_GPU_PREFIX, then $PYMLT_GPU_DIR")
+    ap.add_argument("--mlt-prefix", help="melty prefix (bin/melt; its ffmpeg/ffprobe are used too); overrides --mlt-dir")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("setup", help="extract the Shotcut AppImage")
-    s.add_argument("--appimage", required=True, type=Path)
-    s.add_argument("--into", type=Path, default=runtime.DEFAULT_DIR.parent)
+    s = sub.add_parser("setup", help="extract the Shotcut AppImage, or unpack a melty prefix tarball")
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("--appimage", type=Path)
+    g.add_argument("--prefix-tarball", type=Path, help="melty-<version>-linux-x86_64.tar.zst")
+    s.add_argument("--into", type=Path, help="default ~/.local/share/pymlt-gpu/mlt (AppImage) or "
+                   "~/.local/share/pymlt-gpu (prefix)")
 
     sub.add_parser("versions", help="Shotcut/MLT/movit versions found vs the tested ones")
 
@@ -81,13 +86,32 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("dst", type=Path)
 
     a = ap.parse_args(argv)
+    if a.mlt_prefix:
+        if not runtime.is_prefix(Path(a.mlt_prefix).expanduser()):
+            raise SystemExit(f"--mlt-prefix {a.mlt_prefix}: no melty prefix there (expected bin/melt)")
+        a.mlt_dir = a.mlt_prefix
+    if a.cmd in ("verify", "sync", "compare", "to709"):
+        # These run only ffmpeg/ffprobe: take them from the melty prefix if one is selected, else from PATH.
+        try:
+            runtime.mlt_dir(a.mlt_dir)
+        except SystemExit:
+            pass
     if a.cmd == "setup":
-        d = runtime.setup(a.appimage, a.into)
-        print(f"extracted to {d}\nexport PYMLT_GPU_DIR={d}")
+        if a.prefix_tarball:
+            d = runtime.setup_prefix(a.prefix_tarball, a.into or runtime.DEFAULT_PREFIX_PARENT)
+            print(f"unpacked to {d}\nexport PYMLT_GPU_PREFIX={d}")
+        else:
+            d = runtime.setup(a.appimage, a.into or runtime.DEFAULT_DIR.parent)
+            print(f"extracted to {d}\nexport PYMLT_GPU_DIR={d}")
         print(runtime.versions(d))
     elif a.cmd == "versions":
-        got = runtime.versions(runtime.mlt_dir(a.mlt_dir))
+        d = runtime.mlt_dir(a.mlt_dir)
+        got = runtime.versions(d)
+        if "melty" in got:
+            print(f"melty    {got['melty']} ({d})")
         for k, v in runtime.TESTED.items():
+            if k == "shotcut" and runtime.is_prefix(d):
+                continue
             print(f"{k:8s} found {got.get(k, '?'):10s} tested {v}{'' if got.get(k) == v else '  <- untested'}")
     elif a.cmd == "validate":
         d = None

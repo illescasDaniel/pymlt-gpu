@@ -7,13 +7,15 @@ import struct
 import subprocess
 from pathlib import Path
 
+from . import runtime
+
 TONEMAP = ("setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,"
            "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable,"
            "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
 
 
 def probe(path: Path) -> dict:
-    r = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries",
+    r = subprocess.run([runtime.tool("ffprobe"), "-v", "error", "-count_packets", "-show_entries",
                         "stream=codec_type,codec_name,pix_fmt,width,height,r_frame_rate,color_space,color_transfer,"
                         "color_primaries,color_range,nb_read_packets,sample_rate,channels", "-of", "json", str(path)],
                        capture_output=True, text=True, check=True)
@@ -69,7 +71,7 @@ def check_tags(path: Path, frames: int | None = None, hlg: bool = True) -> list[
 
 def _pcm(path: Path, ss: float = 0.0, t: float | None = None, sr: int = 8000):
     import numpy as np
-    cmd = ["ffmpeg", "-v", "error", "-ss", str(ss), "-i", str(path)] + (["-t", str(t)] if t else []) + \
+    cmd = [runtime.tool("ffmpeg"), "-v", "error", "-ss", str(ss), "-i", str(path)] + (["-t", str(t)] if t else []) + \
           ["-map", "0:a:0", "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
     return np.frombuffer(subprocess.run(cmd, check=True, capture_output=True).stdout, np.float32)
 
@@ -88,7 +90,7 @@ def audio_source_time(source: Path, render: Path, t: float, dur: float = 2.0, sr
 
 def _gray(path: Path, t: float, n: int, crop: str):
     import numpy as np
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.4f}", "-i", str(path), "-frames:v", str(n),
+    raw = subprocess.run([runtime.tool("ffmpeg"), "-v", "error", "-ss", f"{t:.4f}", "-i", str(path), "-frames:v", str(n),
                           "-vf", f"crop={crop},format=gray16le", "-f", "rawvideo", "-"], check=True,
                          capture_output=True).stdout
     w, h = (int(v) for v in crop.split(":")[:2])
@@ -112,7 +114,7 @@ def mean_rgb(path: Path, t: float, box: tuple[int, int, int, int]) -> tuple[floa
     """Mean 10-bit RGB code values of a region at time t (for comparing colour against a reference)."""
     import numpy as np
     x, y, w, h = box
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(path), "-frames:v", "1", "-vf",
+    raw = subprocess.run([runtime.tool("ffmpeg"), "-v", "error", "-ss", str(t), "-i", str(path), "-frames:v", "1", "-vf",
                           f"crop={w}:{h}:{x}:{y},scale=1:1:flags=area,format=rgb48le", "-f", "rawvideo", "-"],
                          check=True, capture_output=True).stdout
     v = np.frombuffer(raw, np.uint16).astype(np.float64) / 64
@@ -128,5 +130,5 @@ def side_by_side(paths: list[Path], t: float, out: Path, width: int = 960, hlg: 
                   f"drawtext=text='{Path(p).name}':fontcolor=white:fontsize=22:box=1:boxcolor=black[v{i}]")
     graph = ";".join(fl) + ";" + "".join(f"[v{i}]" for i in range(len(paths))) + f"hstack={len(paths)}" \
         if len(paths) > 1 else ";".join(fl).replace("[v0]", "")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *ins, "-frames:v", "1", "-filter_complex", graph, str(out)], check=True)
+    subprocess.run([runtime.tool("ffmpeg"), "-v", "error", "-y", *ins, "-frames:v", "1", "-filter_complex", graph, str(out)], check=True)
     return out

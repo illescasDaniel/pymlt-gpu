@@ -22,6 +22,13 @@
 - Render log lines are flushed as they happen (a redirected log showed nothing until the end).
 
 ### Added
+- A melty prefix as the runtime, instead of the Shotcut AppImage: melt, MLT, movit, Qt and FFmpeg (NVENC, libopus)
+  built from pinned sources into one relocatable folder (layout `bin/melt`, `lib/mlt-7`, `share/mlt-7`).
+  `PYMLT_GPU_PREFIX=<prefix>` or `--mlt-prefix <prefix>`; `--mlt-dir`/`PYMLT_GPU_DIR` accept either layout too.
+  With a prefix, its `bin/ffmpeg` and `bin/ffprobe` run the join, the Opus mux, the loudness measurement and
+  `verify` (`runtime.tool()`), so the whole render runs on one pinned stack; with the AppImage they still come from
+  `PATH`. `setup --prefix-tarball melty-<version>-linux-x86_64.tar.zst` unpacks a release (`runtime.setup_prefix()`).
+  `runtime.is_prefix()`.
 - `render --frames FIRST:LAST` renders only that window of the timeline (quick checks of a row).
 - `PYMLT_GPU_MLT_MODULES`: a folder of MLT modules to use instead of the AppImage's, e.g. a libmltqt6.so built from
   the patched MLT at https://github.com/illescasDaniel/mlt (branch `perf/qt-bbox`: qtcrop and dropshadow work on the
