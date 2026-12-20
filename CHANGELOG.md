@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.4.0] - unreleased
+## [0.4.0] - 2026-12-20
 
 ### Added
 - `pymlt-gpu setup` with no options downloads melty (`runtime.MELTY_TESTED`, v0.1.0; `--melty-version latest` or a
