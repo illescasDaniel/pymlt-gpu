@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1] - 2026-12-20
+
+### Changed
+- `setup` installs melty v0.1.2: the qt `dropshadow` filter reuses its shadow while the layer's shape stays the same
+  (a 100 s 4K60 window 396 -> 348 s, output bit-identical), and FFmpeg keeps its symbols for profiling.
+
 ## [0.5.0] - 2026-12-20
 
 ### Changed

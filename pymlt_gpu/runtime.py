@@ -27,7 +27,7 @@ DEFAULT_DIR = Path.home() / ".local/share/pymlt-gpu/mlt/squashfs-root"
 DEFAULT_PREFIX_PARENT = Path.home() / ".local/share/pymlt-gpu"
 DEFAULT_MELTY = DEFAULT_PREFIX_PARENT / "melty"  # link to the melty prefix `setup` installed last
 TESTED = {"shotcut": "26.11.15", "mlt": "7.43.0", "movit": "8.0.3"}
-MELTY_TESTED = "v0.1.1"  # the melty release `setup` downloads by default
+MELTY_TESTED = "v0.1.2"  # the melty release `setup` downloads by default
 MELTY_REPO = "illescasDaniel/melty"
 
 # The melty prefix whose ffmpeg/ffprobe tool() returns: set by mlt_dir() when it resolves one.
