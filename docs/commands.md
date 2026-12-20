@@ -2,8 +2,9 @@
 
 | Command | What it does |
 |---|---|
-| `pymlt-gpu setup --appimage X.AppImage` | extracts the AppImage (its melt has a working GPU path) |
-| `pymlt-gpu versions` | the Shotcut/MLT/movit versions found vs the tested ones |
+| `pymlt-gpu setup` | downloads the tested melty release from GitHub (`--melty-version latest` or a tag for another), checks it against the release's SHA256SUMS, unpacks it into `~/.local/share/pymlt-gpu` and points the `melty` link there, which makes it the default runtime; `--prefix-tarball X.tar.zst` for a tarball you have; `--into DIR` elsewhere (then set `PYMLT_GPU_PREFIX`) |
+| `pymlt-gpu setup --appimage X.AppImage` | extracts the Shotcut AppImage instead (its melt has a working GPU path; set `PYMLT_GPU_DIR`) |
+| `pymlt-gpu versions` | the melty/Shotcut, MLT and movit versions found vs the tested ones |
 | `pymlt-gpu validate edit.mlt` | DTD (xmllint) + every property of every filter/transition/producer against MLT's own service metadata: unknown names, types, ranges |
 | `pymlt-gpu render edit.mlt out.mp4` | validate, audio pass + loudness (`--lufs`, on the CPU while the video renders), GPU video (`--vcodec av1_nvenc` or `hevc_nvenc`, `--cq`) by `--jobs` parallel melts (default 0 = auto from free GPU memory, at most 3) on pieces of `--chunk-seconds` (default 30) joined losslessly, mux, verify; bounded memory on long edits (renders an `autoclose` copy, all workers under one `--memory-max` cap; 2 threads per source decoder, `--decoder-threads 0` for one per core, `--no-autoclose` for the old behaviour); `--frames FIRST:LAST` renders only a window (quick checks); `--jobs 1 --with-audio-in-video-pass` is the 0.2.0 video pass |
 | `pymlt-gpu verify out.mp4 --project edit.mlt` | 10-bit, BT.2020/HLG tags, the `colr` box, frame count, loudness |

@@ -2,25 +2,33 @@
 
 Distribution MLT packages may not have a working GPU (movit) path; these two do.
 
-- A melty prefix (melt, MLT, movit, Qt and FFmpeg with NVENC, built from pinned sources): unpack its tarball
-  (`pymlt-gpu setup --prefix-tarball melty-...-linux-x86_64.tar.zst`) and set PYMLT_GPU_PREFIX, or pass --mlt-prefix.
-  Layout: bin/melt. Its bin/ffmpeg and bin/ffprobe are then used for the join, the Opus mux, the loudness
+- A melty prefix (melt, MLT, movit, Qt and FFmpeg with NVENC, built from pinned sources,
+  https://github.com/illescasDaniel/melty): `pymlt-gpu setup` downloads the tested release, checks its sha256 and
+  unpacks it into ~/.local/share/pymlt-gpu, where the `melty` link makes it the default runtime (no variable needed).
+  `setup --prefix-tarball` does the same with a tarball you have. Layout: bin/melt. Its bin/ffmpeg and bin/ffprobe are then used for the join, the Opus mux, the loudness
   measurement and verify too, so the whole render runs on one pinned stack.
 - The Shotcut AppImage: extract it once (`pymlt-gpu setup --appimage ...`) and point PYMLT_GPU_DIR at the extracted
   `squashfs-root`, or pass --mlt-dir. Layout: usr/bin/bin/melt. ffmpeg/ffprobe then come from PATH.
 
---mlt-prefix wins over --mlt-dir, PYMLT_GPU_PREFIX over PYMLT_GPU_DIR; each may name either layout.
+Order: --mlt-prefix, --mlt-dir, PYMLT_GPU_PREFIX, PYMLT_GPU_DIR, ~/.local/share/pymlt-gpu/melty (set by `setup`),
+~/.local/share/pymlt-gpu/mlt/squashfs-root (the AppImage); each may name either layout.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
+import urllib.request
 from pathlib import Path
 
 DEFAULT_DIR = Path.home() / ".local/share/pymlt-gpu/mlt/squashfs-root"
 DEFAULT_PREFIX_PARENT = Path.home() / ".local/share/pymlt-gpu"
+DEFAULT_MELTY = DEFAULT_PREFIX_PARENT / "melty"  # link to the melty prefix `setup` installed last
 TESTED = {"shotcut": "26.11.15", "mlt": "7.43.0", "movit": "8.0.3"}
+MELTY_TESTED = "v0.1.0"  # the melty release `setup` downloads by default
+MELTY_REPO = "illescasDaniel/melty"
 
 # The melty prefix whose ffmpeg/ffprobe tool() returns: set by mlt_dir() when it resolves one.
 _tools_prefix: Path | None = None
@@ -33,14 +41,14 @@ def is_prefix(d: Path) -> bool:
 
 def mlt_dir(explicit: str | Path | None = None) -> Path:
     global _tools_prefix
-    d = Path(explicit or os.environ.get("PYMLT_GPU_PREFIX") or os.environ.get("PYMLT_GPU_DIR")
-             or DEFAULT_DIR).expanduser()
+    d = explicit or os.environ.get("PYMLT_GPU_PREFIX") or os.environ.get("PYMLT_GPU_DIR")
+    d = Path(d).expanduser() if d else (DEFAULT_MELTY if is_prefix(DEFAULT_MELTY) else DEFAULT_DIR)
     if is_prefix(d):
         _tools_prefix = d
         return d
     if not (d / "usr/bin/bin/melt").exists():
         raise SystemExit(f"no melty prefix (bin/melt) or extracted Shotcut AppImage (usr/bin/bin/melt) at {d}. "
-                         "Set PYMLT_GPU_PREFIX or PYMLT_GPU_DIR, or run `pymlt-gpu setup`.")
+                         "Run `pymlt-gpu setup` (downloads melty), or set PYMLT_GPU_PREFIX or PYMLT_GPU_DIR.")
     _tools_prefix = None
     return d
 
@@ -155,9 +163,10 @@ def setup(appimage: Path, into: Path) -> Path:
     return d
 
 
-def setup_prefix(tarball: Path, into: Path) -> Path:
+def setup_prefix(tarball: Path, into: Path, link: bool = True) -> Path:
     """Unpack a melty release tarball (melty-<version>-linux-x86_64.tar.zst) into `into`; returns the prefix
-    (into/melty-<version>-linux-x86_64). Needs tar with zstd support."""
+    (into/melty-<version>-linux-x86_64). With `link`, into/melty then points at it, which makes it the default
+    runtime when `into` is DEFAULT_PREFIX_PARENT. Needs tar with zstd support."""
     into.mkdir(parents=True, exist_ok=True)
     top = subprocess.run(["tar", "-tf", str(tarball)], capture_output=True, text=True, check=True).stdout
     name = top.splitlines()[0].split("/")[0]
@@ -165,6 +174,65 @@ def setup_prefix(tarball: Path, into: Path) -> Path:
     d = into / name
     if not is_prefix(d):
         raise SystemExit(f"{tarball} did not unpack to a melty prefix (no {d}/bin/melt)")
+    if link:
+        return setup_prefix_link(d)
+    mlt_dir(d)
+    return d
+
+
+def _fetch(url: str, dest: Path) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "pymlt-gpu"})
+    with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+
+
+def melty_latest() -> str:
+    """Tag of the latest melty release on GitHub."""
+    req = urllib.request.Request(f"https://api.github.com/repos/{MELTY_REPO}/releases/latest",
+                                 headers={"User-Agent": "pymlt-gpu", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["tag_name"]
+
+
+def setup_melty(version: str = MELTY_TESTED, into: Path = DEFAULT_PREFIX_PARENT) -> Path:
+    """Download melty release `version` (a tag such as v0.1.0, or "latest") from GitHub, check it against the
+    release's SHA256SUMS, unpack it into `into` and link into/melty to it. Returns the prefix."""
+    tag = melty_latest() if version == "latest" else version
+    name = f"melty-{tag}-linux-x86_64.tar.zst"
+    base = f"https://github.com/{MELTY_REPO}/releases/download/{tag}"
+    into.mkdir(parents=True, exist_ok=True)
+    if is_prefix(into / name.removesuffix(".tar.zst")):
+        d = into / name.removesuffix(".tar.zst")
+        print(f"melty {tag} is already in {d}")
+        return setup_prefix_link(d)
+    sums, part = into / f".melty-{tag}-SHA256SUMS", into / f".{name}.part"
+    try:
+        _fetch(f"{base}/melty-{tag}-SHA256SUMS", sums)
+        want = next((ln.split()[0] for ln in sums.read_text().splitlines() if ln.split()[-1:] == [name]), None)
+        if want is None:
+            raise SystemExit(f"melty {tag}: {name} is not in its SHA256SUMS")
+        print(f"downloading {base}/{name}")
+        _fetch(f"{base}/{name}", part)
+        h = hashlib.sha256()
+        with open(part, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        if h.hexdigest() != want:
+            raise SystemExit(f"melty {tag}: sha256 mismatch for {name} (got {h.hexdigest()}, want {want})")
+        return setup_prefix(part, into)
+    finally:
+        for tmp in (sums, part):
+            if tmp.exists():
+                tmp.unlink()
+
+
+def setup_prefix_link(d: Path) -> Path:
+    """Point d.parent/melty at the prefix d (atomically) and use it."""
+    tmp = d.parent / ".melty.tmp"
+    if tmp.is_symlink() or tmp.exists():
+        tmp.unlink()
+    tmp.symlink_to(d.name)
+    os.replace(tmp, d.parent / "melty")  # atomic: a render starting now sees the old or the new prefix
     mlt_dir(d)
     return d
 

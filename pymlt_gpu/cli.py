@@ -26,16 +26,20 @@ def to709(src: Path, dst: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pymlt-gpu", description=__doc__)
     ap.add_argument("--mlt-dir", help="extracted Shotcut AppImage (squashfs-root) or melty prefix; default "
-                    "$PYMLT_GPU_PREFIX, then $PYMLT_GPU_DIR")
+                    "$PYMLT_GPU_PREFIX, then $PYMLT_GPU_DIR, then the melty that `setup` installed")
     ap.add_argument("--mlt-prefix", help="melty prefix (bin/melt; its ffmpeg/ffprobe are used too); overrides --mlt-dir")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("setup", help="extract the Shotcut AppImage, or unpack a melty prefix tarball")
-    g = s.add_mutually_exclusive_group(required=True)
-    g.add_argument("--appimage", type=Path)
-    g.add_argument("--prefix-tarball", type=Path, help="melty-<version>-linux-x86_64.tar.zst")
-    s.add_argument("--into", type=Path, help="default ~/.local/share/pymlt-gpu/mlt (AppImage) or "
-                   "~/.local/share/pymlt-gpu (prefix)")
+    s = sub.add_parser("setup", help="download melty (the default runtime), or unpack a melty tarball, or extract "
+                       "the Shotcut AppImage")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--melty-version", default=runtime.MELTY_TESTED,
+                   help=f"melty release to download: a tag or 'latest' (default {runtime.MELTY_TESTED}, the tested one)")
+    g.add_argument("--prefix-tarball", type=Path, help="a melty-<version>-linux-x86_64.tar.zst you already have")
+    g.add_argument("--appimage", type=Path, help="the Shotcut AppImage, instead of melty")
+    s.add_argument("--into", type=Path, help="default ~/.local/share/pymlt-gpu (melty) or "
+                   "~/.local/share/pymlt-gpu/mlt (AppImage). melty: a `melty` link there points at the new prefix; "
+                   "in the default folder that makes it the default runtime")
 
     sub.add_parser("versions", help="Shotcut/MLT/movit versions found vs the tested ones")
 
@@ -97,18 +101,24 @@ def main(argv: list[str] | None = None) -> int:
         except SystemExit:
             pass
     if a.cmd == "setup":
-        if a.prefix_tarball:
-            d = runtime.setup_prefix(a.prefix_tarball, a.into or runtime.DEFAULT_PREFIX_PARENT)
-            print(f"unpacked to {d}\nexport PYMLT_GPU_PREFIX={d}")
-        else:
+        if a.appimage:
             d = runtime.setup(a.appimage, a.into or runtime.DEFAULT_DIR.parent)
             print(f"extracted to {d}\nexport PYMLT_GPU_DIR={d}")
+        else:
+            into = a.into or runtime.DEFAULT_PREFIX_PARENT
+            d = (runtime.setup_prefix(a.prefix_tarball, into) if a.prefix_tarball
+                 else runtime.setup_melty(a.melty_version, into))
+            print(f"melty in {d}")
+            if into.expanduser().resolve() == runtime.DEFAULT_PREFIX_PARENT.resolve():
+                print(f"default runtime: {runtime.DEFAULT_MELTY} -> {d.name} (PYMLT_GPU_PREFIX/PYMLT_GPU_DIR still win)")
+            else:
+                print(f"export PYMLT_GPU_PREFIX={d}")
         print(runtime.versions(d))
     elif a.cmd == "versions":
         d = runtime.mlt_dir(a.mlt_dir)
         got = runtime.versions(d)
         if "melty" in got:
-            print(f"melty    {got['melty']} ({d})")
+            print(f"melty    {got['melty']} ({d}); tested {runtime.MELTY_TESTED}")
         for k, v in runtime.TESTED.items():
             if k == "shotcut" and runtime.is_prefix(d):
                 continue

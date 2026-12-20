@@ -12,8 +12,9 @@
 Build [MLT](https://www.mltframework.org) video projects in Python and render them **on the GPU** (movit + NVENC),
 with **HDR (HLG) 4K** AV1 + Opus done right: the colour, sync and memory problems are already solved. SDR works too.
 Made for scripted edits, including ones an AI coding agent writes: every render is validated before it starts and
-verified after it ends. MLT is the engine behind Shotcut, so the projects also open in the Shotcut GUI, and the
-renderer comes from the official Shotcut AppImage (its MLT build has a working GPU path).
+verified after it ends. MLT is the engine behind Shotcut, so the projects also open in the Shotcut GUI. The renderer
+is [melty](https://github.com/illescasDaniel/melty): melt, MLT, movit, Qt and FFmpeg with NVENC built from pinned
+sources into one folder, which `pymlt-gpu setup` downloads (the official Shotcut AppImage still works too).
 
 <p align="center"><img src="assets/pipeline.svg" alt="Pipeline: Python script, validate, audio pass with loudness and GPU video render in parallel, mux, verify"></p>
 
@@ -25,16 +26,16 @@ box, frames, loudness).
 
 ```bash
 pip install "pymlt-gpu[verify]"
-pymlt-gpu setup --appimage ~/Downloads/shotcut-linux-x86_64-26.11.15.AppImage
-export PYMLT_GPU_DIR=~/.local/share/pymlt-gpu/mlt/squashfs-root
+pymlt-gpu setup        # downloads melty (the tested release, sha256-checked) into ~/.local/share/pymlt-gpu
 python examples/talking_head.py --camera cam.mov --cut 2:9 --cut 15:24 --out demo.mlt
 pymlt-gpu render demo.mlt demo.mp4
 ```
 
-Or run on a [melty](https://github.com/illescasDaniel/melty) prefix (the same stack built from pinned sources, FFmpeg CLI
-included; download `melty-<version>-linux-x86_64.tar.zst` from its [releases](https://github.com/illescasDaniel/melty/releases)):
-`pymlt-gpu setup --prefix-tarball melty-<version>-linux-x86_64.tar.zst`, then `export PYMLT_GPU_PREFIX=<printed path>`
-(or `--mlt-prefix <path>`).
+No variable is needed: `setup` points `~/.local/share/pymlt-gpu/melty` at the release it installed, and every command
+uses it, its `ffmpeg`/`ffprobe` included. `setup --melty-version latest` (or a tag) installs another
+[release](https://github.com/illescasDaniel/melty/releases), `--prefix-tarball melty-<version>-linux-x86_64.tar.zst`
+one you have. `PYMLT_GPU_PREFIX`/`--mlt-prefix` (a melty folder) or `PYMLT_GPU_DIR`/`--mlt-dir` (an extracted
+AppImage, from `setup --appimage shotcut-linux-x86_64-26.11.15.AppImage`) override it.
 
 ```python
 from pymlt_gpu import Project, VoiceCut, filters as F
@@ -63,8 +64,9 @@ laptop GPU.
 
 - Linux with an NVIDIA GPU and NVENC (AV1 needs RTX 40-series or newer; else `--vcodec hevc_nvenc`). Only NVIDIA on
   Linux has been tested.
-- The official Shotcut AppImage (tested 26.11.15: MLT 7.43.0, movit 8.0.3; `pymlt-gpu versions` compares yours),
-  `ffmpeg`/`ffprobe` with `zscale` and `libopus`, `xmllint`, optionally `systemd-run` for the memory cap.
+- melty (tested v0.1.0: MLT 7.43.0, movit 8.0.3, its own `ffmpeg`/`ffprobe`; glibc 2.38+, an X server, XWayland
+  is fine), or the official Shotcut AppImage (tested 26.11.15) with `ffmpeg`/`ffprobe` from `PATH` that have `zscale`
+  and `libopus`; `pymlt-gpu versions` compares yours. `xmllint`; optionally `systemd-run` for the memory cap.
 - Python 3.11+; `numpy` for `sync` and `compare` (the `verify` extra).
 - HLG BT.2020 sources at the project frame rate. SDR: `Project(hlg=False)`.
 

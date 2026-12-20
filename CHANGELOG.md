@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0] - unreleased
+
+### Added
+- `pymlt-gpu setup` with no options downloads melty (`runtime.MELTY_TESTED`, v0.1.0; `--melty-version latest` or a
+  tag for another) from https://github.com/illescasDaniel/melty, checks it against the release's SHA256SUMS, unpacks
+  it into `~/.local/share/pymlt-gpu` and points the `melty` link there (atomically). With nothing set, every command
+  then uses that prefix and its ffmpeg/ffprobe: no `PYMLT_GPU_PREFIX` needed. Runtime order: `--mlt-prefix`,
+  `--mlt-dir`, `PYMLT_GPU_PREFIX`, `PYMLT_GPU_DIR`, the `melty` link, the AppImage's default folder.
+  `setup --prefix-tarball` sets the link too. `runtime.setup_melty()`, `runtime.melty_latest()`.
+
+### Changed
+- `setup --appimage` is now the opt-in path; `versions` shows the tested melty release.
+
 ## [0.3.0] - 2026-12-20
 
 ### Changed
