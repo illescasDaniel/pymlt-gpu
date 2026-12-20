@@ -33,11 +33,15 @@ class Encode:
     acodec: str = "libopus"
     abitrate: str = "320k"
     lufs: float | None = -14.0      # None: no loudness normalisation
-    memory_max: str = "20G"         # safety cap; with autoclose a long 4K edit peaks well under it
+    memory_max: str = "auto"        # safety cap; "auto" = 20G, or 70 % of the RAM on smaller machines
     autoclose: bool = True          # close each clip once the play head has passed it (bounded memory)
     decoder_threads: int | None = 2  # MLT_AVFORMAT_THREADS per source decoder; 0/None = FFmpeg's (one per core)
     jobs: int = 0                   # parallel melts in the video pass; 0 = auto (free VRAM + RAM cap, at most 3)
     chunk_seconds: float = 30.0     # length of the timeline pieces the workers take in order
+
+    def __post_init__(self):
+        if self.memory_max == "auto":
+            self.memory_max = default_memory_max()
     video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
 
 
@@ -191,6 +195,29 @@ def _size_bytes(s: str) -> int | None:
         return int(float(s[:-1] if mult > 1 else s) * mult)
     except (ValueError, OverflowError):
         return None
+
+
+MEMORY_MAX_DEFAULT = 20 * 2**30  # enough for 3 workers on a long 4K60 edit (slice peak 18-20 GB measured)
+MEMORY_MAX_RAM_SHARE = 0.7       # on machines with less RAM: this share of it, so the desktop keeps the rest
+
+
+def _mem_total(meminfo: Path = Path("/proc/meminfo")) -> int | None:
+    try:
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def default_memory_max(total: int | None = None) -> str:
+    """The memory cap for "auto": 20G, or 70 % of the RAM where that is less (a 16 GB machine gets 11G, so 1 worker
+    instead of 3 that would be OOM-killed); 20G when the RAM can't be read."""
+    total = _mem_total() if total is None else total
+    if total is None or total * MEMORY_MAX_RAM_SHARE >= MEMORY_MAX_DEFAULT:
+        return "20G"
+    return f"{max(1, int(total * MEMORY_MAX_RAM_SHARE / 2**30))}G"
 
 
 def auto_jobs(log=print, memory_max: str = "20G") -> int:

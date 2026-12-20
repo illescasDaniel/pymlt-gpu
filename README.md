@@ -64,7 +64,7 @@ laptop GPU.
 
 - Linux with an NVIDIA GPU and NVENC (AV1 needs RTX 40-series or newer; else `--vcodec hevc_nvenc`). Only NVIDIA on
   Linux has been tested.
-- melty (tested v0.1.0: MLT 7.43.0, movit 8.0.3, its own `ffmpeg`/`ffprobe`; glibc 2.38+, an X server, XWayland
+- melty (tested v0.1.1: MLT 7.43.0, movit 8.0.3, its own `ffmpeg`/`ffprobe`; glibc 2.38+, an X server, XWayland
   is fine), or the official Shotcut AppImage (tested 26.11.15) with `ffmpeg`/`ffprobe` from `PATH` that have `zscale`
   and `libopus`; `pymlt-gpu versions` compares yours. `xmllint`; optionally `systemd-run` for the memory cap.
 - Python 3.11+; `numpy` for `sync` and `compare` (the `verify` extra).

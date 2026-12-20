@@ -1,6 +1,7 @@
 import xml.etree.ElementTree as ET
 
 from pymlt_gpu import Project, filters as F
+from pymlt_gpu import render as R
 from pymlt_gpu.render import Encode, render_copy
 
 
@@ -129,3 +130,19 @@ def test_auto_jobs_respects_memory_cap(monkeypatch):
     assert R.auto_jobs(quiet, "14G") == 2
     assert R.auto_jobs(quiet, "8G") == 1
     assert R.auto_jobs(quiet, "infinity") == 3
+
+
+def test_default_memory_max_from_ram():
+    G = 2**30
+    assert R.default_memory_max(64 * G) == "20G"
+    assert R.default_memory_max(32 * G) == "20G"      # 22.4G >= 20G: unchanged on the 32 GB laptop
+    assert R.default_memory_max(16 * G) == "11G"      # 1 worker at ~6.5 GB each
+    assert R.auto_jobs.__defaults__[1] == "20G"
+    assert Encode(memory_max="12G").memory_max == "12G"
+    assert Encode().memory_max.endswith("G")
+
+
+def test_default_memory_max_unreadable(tmp_path):
+    assert R._mem_total(tmp_path / "missing") is None
+    (tmp_path / "meminfo").write_text("MemTotal:       16000000 kB\n")
+    assert R._mem_total(tmp_path / "meminfo") == 16000000 * 1024

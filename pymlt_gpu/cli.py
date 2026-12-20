@@ -54,7 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--cq", type=int, default=18)
     s.add_argument("--lufs", type=float, default=-14.0, help="loudness target; pass nan to skip")
     s.add_argument("--abitrate", default="320k")
-    s.add_argument("--memory-max", default="20G")
+    s.add_argument("--memory-max", default="auto", help="shared memory cap of the render (systemd MemoryMax, e.g. "
+                   "20G); auto = 20G, or 70%% of the RAM on machines with less than ~29 GB")
     s.add_argument("--no-autoclose", action="store_true",
                    help="render the project as is (melt then keeps every clip open: memory grows with the timeline)")
     s.add_argument("--decoder-threads", type=int, default=2, help="threads per source decoder (MLT_AVFORMAT_THREADS, "

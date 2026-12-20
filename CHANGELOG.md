@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0] - 2026-12-20
+
+### Changed
+- `--memory-max` (and `Encode.memory_max`) defaults to `auto`: 20G as before, or 70 % of the RAM on machines where
+  that is less (a 16 GB machine gets 11G, so 1 worker instead of 3 that would be OOM-killed). This 32 GB laptop keeps
+  20G and 3 workers. `render.default_memory_max()`.
+- `setup` installs melty v0.1.1 (rnnoise and movit at -O2: the audio pass is 2.3x faster, output bit-identical).
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
