@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-21
 
 ### Changed
 - The video pass never waits forever on a melt. Every melt (each parallel piece, and the single melt of `--jobs 1`)
