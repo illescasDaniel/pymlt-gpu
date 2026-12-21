@@ -69,6 +69,9 @@ laptop GPU.
   and `libopus`; `pymlt-gpu versions` compares yours. `xmllint`; optionally `systemd-run` for the memory cap.
 - Python 3.11+; `numpy` for `sync` and `compare` (the `verify` extra).
 - HLG BT.2020 sources at the project frame rate. SDR: `Project(hlg=False)`.
+- A video melt that reports an NVENC error, stops making progress for `--stall-seconds` (default 180) or fails is
+  stopped and rerun up to `--retries` times (default 2), then the render fails with its log path; it is never waited on
+  forever. Several GPU jobs at once can still make NVENC fail: give the render the GPU to itself.
 
 ## Tests
 

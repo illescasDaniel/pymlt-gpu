@@ -38,6 +38,8 @@ class Encode:
     decoder_threads: int | None = 2  # MLT_AVFORMAT_THREADS per source decoder; 0/None = FFmpeg's (one per core)
     jobs: int = 0                   # parallel melts in the video pass; 0 = auto (free VRAM + RAM cap, at most 3)
     chunk_seconds: float = 30.0     # length of the timeline pieces the workers take in order
+    stall_seconds: float = 180.0    # stop a melt whose frame counter and output haven't grown this long; 0 = never
+    retries: int = 2                # a failed or stuck melt is rerun this many times, then the render fails
 
     def __post_init__(self):
         if self.memory_max == "auto":
@@ -238,10 +240,172 @@ def auto_jobs(log=print, memory_max: str = "20G") -> int:
     return jobs
 
 
+ENCODER_ERRORS = re.compile(rb"EncodePicture failed|error with video encode|OpenEncodeSessionEx failed|"
+                            rb"Failed locking bitstream buffer", re.IGNORECASE)
+_FRAME = re.compile(rb"Current Frame:\s*(\d+)")
+POLL_SECONDS = 0.5   # how often running melts are checked
+KILL_GRACE = 10.0    # seconds between SIGTERM and SIGKILL, and the longest wait after SIGKILL
+RETRY_DELAY = 10.0   # seconds before retry k (times k): a busy encoder may free up
+
+
+class LogWatch:
+    """Follows a melt log as it grows: the last "Current Frame" it printed and the first encoder error line.
+
+    melt keeps printing frames after NVENC fails (`EncodePicture failed!: unsupported device (2)` when other GPU jobs
+    hold the encoder), then hangs without exiting, so the log is read for errors as well as for progress."""
+
+    def __init__(self, path: Path):
+        self.path, self.offset, self.tail = path, 0, b""
+        self.frame, self.error = -1, None
+
+    def poll(self) -> None:
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.offset)
+                new = f.read()
+        except OSError:
+            return
+        self.offset += len(new)
+        buf = self.tail + new
+        frames = _FRAME.findall(buf)
+        if frames:
+            self.frame = max(self.frame, int(frames[-1]))
+        if self.error is None and (m := ENCODER_ERRORS.search(buf)):
+            a = max(buf.rfind(b"\n", 0, m.start()), buf.rfind(b"\r", 0, m.start())) + 1
+            ends = [i for i in (buf.find(b"\n", m.end()), buf.find(b"\r", m.end())) if i >= 0]
+            self.error = buf[a:min(ends) if ends else len(buf)].decode(errors="replace").strip()
+        self.tail = buf[-256:]  # a line split between two reads is still matched
+
+
+@dataclass
+class Piece:
+    """One melt of the video pass: frames `span` of the timeline (None: all of it) to `out`, logged to `log`."""
+    span: tuple[int, int] | None
+    frames: int
+    out: Path
+    log: Path
+    label: str
+
+
+@dataclass
+class _Attempt:
+    piece: Piece
+    n: int                  # 1 for the first run, 2 for the first retry...
+    proc: subprocess.Popen
+    lf: object
+    watch: LogWatch
+    t0: float
+    moved: float            # last time the frame counter or the output grew
+    frame: int = -1
+    size: int = -1
+
+
+def stop_melt(p: subprocess.Popen, log=print, grace: float | None = None) -> bool:
+    """SIGTERM, then SIGKILL after `grace` seconds; False (and a warning) if it still hasn't exited after that,
+    e.g. stuck in the GPU driver: it is then left behind rather than waited on forever."""
+    grace = KILL_GRACE if grace is None else grace
+    if p.poll() is not None:
+        return True
+    for sig in (p.terminate, p.kill):
+        sig()
+        try:
+            p.wait(grace)
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+    log(f"WARN  melt pid {p.pid} did not exit {grace:.0f}s after SIGKILL (stuck in the driver?); not waiting for it")
+    return False
+
+
+def _attempt_log(log: Path, n: int) -> Path:
+    return log.with_name(f"{log.stem}.attempt{n}{log.suffix}")
+
+
+def run_pieces(d: Path, src: Path, pieces: list[Piece], enc: Encode, hlg: bool, jobs: int, env: dict | None,
+               log=print, slice_unit: str | None = None) -> None:
+    """Run one melt per piece, `jobs` at a time, in order, and watch each one. A melt is stopped (stop_melt) when
+
+    - its log reports an encoder error (ENCODER_ERRORS: melt goes on printing frames, then hangs), or
+    - neither its frame counter nor its output file has grown for `enc.stall_seconds` (0 = no limit), or
+    - it exits with an error or the wrong number of frames,
+
+    and rerun up to `enc.retries` times, `RETRY_DELAY * k` seconds later; the log of each failed attempt is kept
+    next to it (`0002.attempt1.log`). After the last retry the render fails with the piece's log path. The other
+    workers keep running while one waits for its retry."""
+    pending: list[tuple[int, int, float]] = [(k, 1, 0.0) for k in range(len(pieces))]  # piece, attempt, not before
+    running: dict[int, _Attempt] = {}
+    try:
+        while pending or running:
+            while len(running) < jobs:
+                nxt = next((e for e in pending if e[2] <= time.time()), None)
+                if nxt is None:
+                    break
+                pending.remove(nxt)
+                k, n, _ = nxt
+                pc = pieces[k]
+                lf = open(pc.log, "w")
+                p = runtime.popen_melt(d, video_args(src, pc.out, enc, hlg, pc.span), slice_unit=slice_unit,
+                                       memory_max=enc.memory_max, stdout=lf, stderr=subprocess.STDOUT, env_extra=env)
+                now = time.time()
+                running[k] = _Attempt(pc, n, p, lf, LogWatch(pc.log), now, now)
+            time.sleep(POLL_SECONDS)
+            for k, a in list(running.items()):
+                rc = a.proc.poll()
+                a.watch.poll()
+                now = time.time()
+                size = a.piece.out.stat().st_size if a.piece.out.exists() else -1
+                if a.watch.frame > a.frame or size > a.size:
+                    a.frame, a.size, a.moved = max(a.frame, a.watch.frame), max(a.size, size), now
+                reason, hint = None, ""
+                if a.watch.error:
+                    reason = f"encoder error: {a.watch.error}"
+                elif rc is None:
+                    if not (enc.stall_seconds and now - a.moved > enc.stall_seconds):
+                        continue
+                    reason = (f"no progress for {now - a.moved:.0f}s (last frame {a.frame}; "
+                              f"--stall-seconds {enc.stall_seconds:g})")
+                else:
+                    want = a.piece.frames
+                    got = count_frames(a.piece.out) if a.piece.out.exists() else -1
+                    if rc or got < want or (a.piece.span and got != want):
+                        reason = f"rc {rc}, {got}/{want} frames"
+                        if rc in (137, -9):
+                            hint = (" (rc 137 = out of memory: keep autoclose on, fewer --jobs, --decoder-threads 1, "
+                                    "close other apps)")
+                del running[k]
+                if reason is None:
+                    a.lf.close()
+                    dt = max(now - a.t0, 1e-3)
+                    if a.piece.span:
+                        log(f"  {a.piece.label}: {dt:.0f}s ({a.piece.frames / dt:.1f} fps)"
+                            + (f", attempt {a.n}" if a.n > 1 else ""))
+                    continue
+                stop_melt(a.proc, log)
+                a.lf.close()
+                if a.n > enc.retries:
+                    earlier = [str(_attempt_log(a.piece.log, j)) for j in range(1, a.n)]
+                    raise SystemExit(f"{a.piece.label} failed after {a.n} attempt(s), last: {reason}; see "
+                                     f"{a.piece.log}" + (f" (earlier attempts: {', '.join(earlier)})" if earlier
+                                                          else "") + hint)
+                kept = _attempt_log(a.piece.log, a.n)
+                a.piece.log.replace(kept)
+                if a.piece.out.exists():
+                    a.piece.out.unlink()
+                delay = RETRY_DELAY * a.n
+                log(f"  {a.piece.label}: {reason} -> stopped, retry {a.n}/{enc.retries} in {delay:.0f}s "
+                    f"(log {kept}){hint}")
+                pending.insert(0, (k, a.n + 1, time.time() + delay))
+    finally:
+        for a in running.values():
+            stop_melt(a.proc, log)
+            a.lf.close()
+
+
 def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, work: Path, env: dict | None,
                fps: float, log=print, window: tuple[int, int] | None = None) -> None:
     """The GPU video pass: one melt for the whole timeline (jobs=1), or `jobs` melts at once, each rendering
-    pieces of the timeline (in/out) to its own file, joined losslessly with ffmpeg's concat demuxer.
+    pieces of the timeline (in/out) to its own file, joined losslessly with ffmpeg's concat demuxer. Every melt is
+    watched and retried (run_pieces), so a failing or stuck one is never waited on forever.
 
     Why parallel: in GPU mode MLT renders every frame on one thread (decode hand-off, CPU filters such as qtcrop and
     dropshadow, uploads, the movit chain, the 10-bit read-back), so one melt keeps the GPU 20-30 % busy at best, and
@@ -251,50 +415,18 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
     start = window[0] if window else 0
     chunks = [(a + start, b + start) for a, b in plan_chunks(n, jobs, round(enc.chunk_seconds * fps), enc.gop)]
     if len(chunks) == 1:
-        span = window
-        with open(work / "melt-video.log", "w") as lf:
-            r = runtime.run_melt(d, video_args(src, video, enc, hlg, span), memory_max=enc.memory_max, stdout=lf,
-                                 stderr=subprocess.STDOUT, env_extra=env)
-        if r.returncode or not video.exists():
-            raise SystemExit(f"video render failed (rc {r.returncode}), see {work / 'melt-video.log'} "
-                             "(rc 137 = out of memory: keep autoclose on, try --decoder-threads 1, close other apps)")
+        run_pieces(d, src, [Piece(window, n, video, work / "melt-video.log", "video render")], enc, hlg, 1, env, log)
         return
 
     cdir = Path(tempfile.mkdtemp(prefix="chunks-", dir=work))  # fresh per run: logs of earlier runs stay
     unit = runtime.memory_slice(f"pymlt-gpu-{os.getpid()}", enc.memory_max)
     log(f"video pass: {len(chunks)} pieces of {chunks[0][1] - chunks[0][0] + 1} frames, {jobs} parallel workers")
-    pending = list(enumerate(chunks))
-    running: dict[int, tuple] = {}
     files = [cdir / f"{i:04d}.mp4" for i in range(len(chunks))]
+    pieces = [Piece(span, span[1] - span[0] + 1, files[i], cdir / f"{i:04d}.log",
+                    f"piece {i} (frames {span[0]}-{span[1]})") for i, span in enumerate(chunks)]
     try:
-        while pending or running:
-            while pending and len(running) < jobs:
-                i, span = pending.pop(0)
-                lf = open(cdir / f"{i:04d}.log", "w")
-                p = runtime.popen_melt(d, video_args(src, files[i], enc, hlg, span), slice_unit=unit,
-                                       memory_max=enc.memory_max, stdout=lf, stderr=subprocess.STDOUT,
-                                       env_extra=env)
-                running[i] = (p, files[i], span, lf, time.time())
-            time.sleep(0.5)
-            for i, (p, f, span, lf, t0) in list(running.items()):
-                rc = p.poll()
-                if rc is None:
-                    continue
-                lf.close()
-                del running[i]
-                want = span[1] - span[0] + 1
-                got = count_frames(f) if f.exists() else -1
-                if rc or got != want:
-                    raise SystemExit(f"video piece {i} (frames {span[0]}-{span[1]}) failed: rc {rc}, {got}/{want} "
-                                     f"frames, see {cdir / f'{i:04d}.log'} (rc 137 = out of memory: fewer --jobs, "
-                                     "--decoder-threads 1, close other apps)")
-                dt = time.time() - t0
-                log(f"  piece {i} frames {span[0]}-{span[1]}: {dt:.0f}s ({want / dt:.1f} fps)")
+        run_pieces(d, src, pieces, enc, hlg, jobs, env, log, slice_unit=unit)
     finally:
-        for p, *_ in running.values():
-            p.terminate()
-        for p, *_ in running.values():
-            p.wait()
         peak = runtime.slice_memory_peak(unit)
         if unit:
             subprocess.run(["systemctl", "--user", "revert", unit], capture_output=True)

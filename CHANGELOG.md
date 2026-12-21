@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The video pass never waits forever on a melt. Every melt (each parallel piece, and the single melt of `--jobs 1`)
+  is watched: one whose log reports an NVENC error (`EncodePicture failed`, `error with video encode`,
+  `OpenEncodeSessionEx failed`, `Failed locking bitstream buffer`), one whose frame counter and output file have not
+  grown for `--stall-seconds` (default 180; 0 = no limit), and one that exits with an error or the wrong number of
+  frames is stopped (SIGTERM, SIGKILL 10 s later) and rerun up to `--retries` times (default 2), 10 s x k after the
+  k-th failure, while the other workers go on. The log of each failed attempt is kept (`0002.attempt1.log`); after
+  the last retry the render fails with the piece's log path. On 2026-12-21 a piece hit `EncodePicture failed!:
+  unsupported device (2)` while other GPU jobs held the encoder; melt went on printing frames, then hung, and the
+  render waited on it for 50 minutes. `Encode.stall_seconds`, `Encode.retries`, `render.run_pieces()`,
+  `render.LogWatch`, `render.stop_melt()`.
+- The single-melt video pass (`--jobs 1`) now also checks the frame count of its output.
+
 ## [0.6.0] - 2026-12-21
 
 ### Changed

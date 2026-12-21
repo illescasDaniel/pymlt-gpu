@@ -65,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
                    "melt for the whole timeline, the 0.2.0 behaviour)")
     s.add_argument("--chunk-seconds", type=float, default=30.0, help="length of the timeline pieces the workers "
                    "render (default 30; rounded to the GOP)")
+    s.add_argument("--stall-seconds", type=float, default=180.0, help="stop and rerun a video melt whose frame "
+                   "counter and output file have not grown for this long (default 180; 0 = wait forever). A melt "
+                   "whose log reports an encoder error (e.g. NVENC 'EncodePicture failed') is stopped at once")
+    s.add_argument("--retries", type=int, default=2, help="reruns of a failed, stuck or encoder-error video melt "
+                   "before the render fails with its log (default 2)")
     s.add_argument("--with-audio-in-video-pass", action="store_true", help="render the video pass from the full "
                    "project (0.2.0 behaviour; by default the audio tracks are left out of it, the video is the same)")
     s.add_argument("--frames", help="FIRST:LAST: render only that window of the timeline (frame numbers)")
@@ -143,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
                                                              memory_max=a.memory_max, autoclose=not a.no_autoclose,
                                                              decoder_threads=a.decoder_threads, jobs=a.jobs,
                                                              chunk_seconds=a.chunk_seconds,
+                                                             stall_seconds=a.stall_seconds, retries=a.retries,
                                                              video_only=not a.with_audio_in_video_pass), work=a.work,
                      frames=tuple(int(x) for x in a.frames.split(":")) if a.frames else None,
                      log=lambda *m: print(*m, flush=True))
