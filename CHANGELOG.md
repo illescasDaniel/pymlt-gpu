@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.0] - 2026-12-21
+
+### Changed
+- `setup` installs melty v0.1.3, whose MLT renders faster with the same output: movit uploads the frame's own image
+  instead of a copy, the final 4:4:4 -> 4:2:0 conversion runs on the encoder thread instead of the render thread, and
+  the qt `dropshadow` filter replays the unchanged parts of a static layer's shadow. A 54 s 4K60 window of a real
+  edit renders in ~133 s instead of 162 s (-18 %), every frame bit-identical.
+
 ## [0.5.1] - 2026-12-20
 
 ### Changed
