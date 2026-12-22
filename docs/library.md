@@ -15,6 +15,9 @@ p.voice_track("voice", [VoiceCut("cam.mov", start=0, end=7, src_in=2)], denoise=
 p.save("edit.mlt")
 ```
 
+Render from Python with `pymlt_gpu.render.render(project, out, enc=Encode(...))`; `Encode.youtube()` or
+`Encode(transfer="pq")` for HDR10 ([hdr10.md](hdr10.md)).
+
 Times in seconds are rounded to whole frames. Filters (`pymlt_gpu.filters`): `rect`, `rect_keys` (GPU
 position/size, keyframed), `opacity`, `opacity_fade`, `lift_gamma_gain`, `saturation`, `graphics_white`, `crop`,
 `rounded_corners` (CPU qtcrop), `drop_shadow`, `volume` (keyframed dB), `rnnoise`. Any other MLT filter:

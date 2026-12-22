@@ -47,11 +47,23 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("project", type=Path)
     s.add_argument("--strict", action="store_true", help="fail on warnings too")
 
-    s = sub.add_parser("render", help="GPU render straight to AV1 (or HEVC) + Opus with loudness")
+    s = sub.add_parser("render", help="GPU render straight to AV1 (or HEVC) + Opus with loudness, HLG or HDR10")
     s.add_argument("project", type=Path)
     s.add_argument("out", type=Path)
-    s.add_argument("--vcodec", default="av1_nvenc")
-    s.add_argument("--cq", type=int, default=18)
+    s.add_argument("--transfer", choices=("hlg", "pq"), help="HDR transfer of an HLG project's output: hlg (default) or "
+                   "pq = HDR10: the HLG render is converted to PQ and gets mastering metadata + MaxCLL/MaxFALL")
+    s.add_argument("--youtube", action="store_true", help="the HDR10 file tested on YouTube: --transfer pq --sdr-lut "
+                   "default, AV1, measured metadata; OUT must be .mkv. Other options still apply")
+    s.add_argument("--sdr-lut", metavar="default|FILE.cube|none", help="PQ in .mkv: attach an HDR-to-SDR LUT (PQ BT.2020 "
+                   "in, BT.709 out), which YouTube uses for its non-HDR version (default none)")
+    s.add_argument("--hdr-metadata", default="auto", metavar="auto|none|PEAK,MAXCLL,MAXFALL", help="PQ: auto (default) "
+                   "measures MaxCLL/MaxFALL on the key frames; three numbers in nits set them; none leaves all of it out")
+    s.add_argument("--vcodec", default="auto", help="av1_nvenc (default) or hevc_nvenc; with --transfer pq libsvtav1 "
+                   "(default, on the CPU) or hevc_nvenc")
+    s.add_argument("--cq", type=int, help="quality, lower is better (default 18; 16 for PQ with hevc_nvenc)")
+    s.add_argument("--hlg-vcodec", default="auto", help="PQ: encoder of the HLG intermediate (default av1_nvenc, or "
+                   "hevc_nvenc with --vcodec hevc_nvenc; set hevc_nvenc on a GPU without AV1 encoding)")
+    s.add_argument("--hlg-cq", type=int, default=14, help="PQ: quality of the HLG intermediate (default 14)")
     s.add_argument("--lufs", type=float, default=-14.0, help="loudness target; pass nan to skip")
     s.add_argument("--abitrate", default="320k")
     s.add_argument("--memory-max", default="auto", help="shared memory cap of the render (systemd MemoryMax, e.g. "
@@ -75,10 +87,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--frames", help="FIRST:LAST: render only that window of the timeline (frame numbers)")
     s.add_argument("--work", type=Path)
 
-    s = sub.add_parser("verify", help="check a rendered file: HDR tags + colr box, frames, loudness")
+    s = sub.add_parser("verify", help="check a rendered file: HDR tags, colr box, HDR10 metadata, SDR LUT, frames, audio, loudness")
     s.add_argument("file", type=Path)
-    s.add_argument("--project", type=Path, help="expect its frame count and transfer")
+    s.add_argument("--project", type=Path, help="expect its frame count and transfer (HLG or SDR)")
     s.add_argument("--sdr", action="store_true")
+    s.add_argument("--transfer", choices=("hlg", "pq"), default="hlg", help="what an HDR file must be (default hlg)")
+    s.add_argument("--sdr-lut", action="store_true", help="PQ: fail if no LUT is attached")
+    s.add_argument("--no-hdr-metadata", action="store_true", help="PQ: don't expect HDR10 metadata")
 
     s = sub.add_parser("sync", help="where the render's audio at T comes from in a source file")
     s.add_argument("source", type=Path)
@@ -144,22 +159,29 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if rep.errors or (a.strict and rep.warnings) else 0
     elif a.cmd == "render":
         lufs = None if a.lufs != a.lufs else a.lufs
-        out = render(a.project, a.out, a.mlt_dir, Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate,
-                                                             memory_max=a.memory_max, autoclose=not a.no_autoclose,
-                                                             decoder_threads=a.decoder_threads, jobs=a.jobs,
-                                                             chunk_seconds=a.chunk_seconds,
-                                                             stall_seconds=a.stall_seconds, retries=a.retries,
-                                                             video_only=not a.with_audio_in_video_pass), work=a.work,
+        if a.youtube and a.transfer == "hlg":
+            ap.error("--youtube is --transfer pq; drop --transfer hlg")
+        try:
+            enc = Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate, memory_max=a.memory_max,
+                         autoclose=not a.no_autoclose, decoder_threads=a.decoder_threads, jobs=a.jobs,
+                         chunk_seconds=a.chunk_seconds, stall_seconds=a.stall_seconds, retries=a.retries,
+                         video_only=not a.with_audio_in_video_pass,
+                         transfer=a.transfer or ("pq" if a.youtube else "hlg"),
+                         sdr_lut=a.sdr_lut or ("default" if a.youtube else "none"),
+                         hdr_metadata=a.hdr_metadata, hlg_vcodec=a.hlg_vcodec, hlg_cq=a.hlg_cq)
+        except ValueError as e:
+            ap.error(str(e))
+        out = render(a.project, a.out, a.mlt_dir, enc, work=a.work,
                      frames=tuple(int(x) for x in a.frames.split(":")) if a.frames else None,
                      log=lambda *m: print(*m, flush=True))
         n, hlg = project_frames(a.project)
         if a.frames:
             f0, f1 = (int(x) for x in a.frames.split(":"))
             n = f1 - f0 + 1
-        return _verify(out, n, hlg)
+        return _verify(out, n, enc.transfer if hlg else "sdr", enc.sdr_lut != "none", enc.hdr_metadata != "none")
     elif a.cmd == "verify":
         n, hlg = project_frames(a.project) if a.project else (None, not a.sdr)
-        return _verify(a.file, n, hlg)
+        return _verify(a.file, n, a.transfer if hlg else "sdr", a.sdr_lut, not a.no_hdr_metadata)
     elif a.cmd == "sync":
         got, corr = verify.audio_source_time(a.source, a.render, a.t)
         msg = f"render t={a.t} <- source t={got:.4f} (corr {corr:.3f})"
@@ -176,10 +198,17 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _verify(path: Path, frames: int | None, hlg: bool) -> int:
-    probs = verify.check_tags(path, frames, hlg)
-    i, peak = loudness(path)
-    print(f"{path}: loudness {i} LUFS, peak {peak} dBFS")
+def _verify(path: Path, frames: int | None, transfer: str, lut: bool = False, metadata: bool = True) -> int:
+    probs = verify.check_tags(path, frames, transfer=transfer)
+    if transfer == "pq":
+        found, more = verify.check_hdr10(path, lut, metadata)
+        print(f"{path}: {found}")
+        probs += more
+    audio = verify.check_audio(path)
+    probs += audio
+    if "no audio stream" not in audio:
+        i, peak = loudness(path)
+        print(f"{path}: loudness {i} LUFS, peak {peak} dBFS")
     for p in probs:
         print("PROBLEM", p)
     print("OK" if not probs else f"{len(probs)} problem(s)")

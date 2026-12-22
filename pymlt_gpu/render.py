@@ -7,6 +7,9 @@
    saturated colours shift and over-saturate), encoded by NVENC (AV1 by default, 10-bit, HLG tags);
 4. ffmpeg mux: video stream copy limited to the project's frame count (not -shortest, which drops the last frame
    when the WAV is a fraction of a frame shorter) + the WAV with the gain, encoded to Opus.
+
+HDR10 (`Encode(transfer="pq")`): step 3 renders an HLG intermediate and step 4 converts it to PQ with mastering metadata
+and an optional HDR-to-SDR LUT instead of copying it (hdr10.py).
 """
 from __future__ import annotations
 
@@ -17,18 +20,18 @@ import subprocess
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import runtime
+from . import hdr10, runtime
 from .validate import validate
 
 
 @dataclass
 class Encode:
-    vcodec: str = "av1_nvenc"       # or hevc_nvenc
-    preset: str = "p6"
-    cq: int = 18
+    vcodec: str = "auto"            # HLG/SDR: av1_nvenc (auto) or hevc_nvenc; PQ: libsvtav1 (auto) or hevc_nvenc
+    preset: str = "p6"              # NVENC preset
+    cq: int | None = None           # None = 18, or 16 for PQ with hevc_nvenc; the CRF of libsvtav1
     gop: int = 120
     acodec: str = "libopus"
     abitrate: str = "320k"
@@ -40,11 +43,49 @@ class Encode:
     chunk_seconds: float = 30.0     # length of the timeline pieces the workers take in order
     stall_seconds: float = 180.0    # stop a melt whose frame counter and output haven't grown this long; 0 = never
     retries: int = 2                # a failed or stuck melt is rerun this many times, then the render fails
+    video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
+    transfer: str = "hlg"           # "hlg" (what the project is; SDR projects stay SDR) or "pq" (HDR10)
+    hdr_metadata: str | hdr10.HdrMetadata = "auto"  # PQ: "auto" = measured, "none", "PEAK,MAXCLL,MAXFALL" or HdrMetadata
+    sdr_lut: str | Path = "none"    # PQ in .mkv: "default", a .cube file or "none"
+    hlg_vcodec: str = "auto"        # PQ: encoder of the HLG intermediate; auto = the NVENC one of the same codec
+    hlg_cq: int = 14                # PQ: its quality
+
+    @classmethod
+    def youtube(cls, **kw) -> "Encode":
+        """The combination tested on YouTube: PQ, measured metadata, the default LUT, AV1. The output must be .mkv."""
+        return cls(**{"transfer": "pq", "sdr_lut": "default", **kw})
 
     def __post_init__(self):
         if self.memory_max == "auto":
             self.memory_max = default_memory_max()
-    video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
+        if self.transfer not in ("hlg", "pq"):
+            raise ValueError(f"transfer {self.transfer!r}: expected hlg or pq")
+        pq = self.transfer == "pq"
+        if self.vcodec == "auto":
+            self.vcodec = "libsvtav1" if pq else "av1_nvenc"
+        if self.cq is None:
+            self.cq = hdr10.DEFAULT_CQ.get(self.vcodec, 18) if pq else 18
+        if not pq:
+            if self.sdr_lut != "none":
+                raise ValueError("an SDR LUT needs --transfer pq (YouTube ignored one attached to an HLG file)")
+            if self.hdr_metadata != "auto":
+                raise ValueError("HDR metadata needs --transfer pq (HLG doesn't use it)")
+            if self.vcodec == "libsvtav1":
+                raise ValueError("libsvtav1 is only for --transfer pq; HLG and SDR are encoded by NVENC while rendering")
+            return
+        if self.vcodec not in hdr10.VCODECS:
+            raise ValueError(f"PQ is encoded with {' or '.join(hdr10.VCODECS)}, not {self.vcodec}"
+                             + (" (it leaves the HDR metadata out of the video stream)" if self.vcodec == "av1_nvenc" else ""))
+        if self.hlg_vcodec == "auto":
+            self.hlg_vcodec = "hevc_nvenc" if self.vcodec == "hevc_nvenc" else "av1_nvenc"
+        if isinstance(self.hdr_metadata, str) and self.hdr_metadata not in ("auto", "none"):
+            self.hdr_metadata = hdr10.HdrMetadata.parse(self.hdr_metadata)
+        if self.sdr_lut != "none":
+            hdr10.check_lut(self.sdr_lut)
+
+    def intermediate(self) -> "Encode":
+        """The options of the HLG video pass behind a PQ render."""
+        return replace(self, transfer="hlg", vcodec=self.hlg_vcodec, cq=self.hlg_cq, sdr_lut="none", hdr_metadata="auto")
 
 
 def render_copy(project: Path, dst: Path, video_only: bool = False, autoclose: bool = True) -> Path:
@@ -443,6 +484,42 @@ def video_pass(d: Path, src: Path, video: Path, n: int, hlg: bool, enc: Encode, 
         f.unlink()
 
 
+def check_target(enc: Encode, out: Path, hlg: bool) -> None:
+    """Stop before rendering if `out` or the project can't hold what `enc` asks for."""
+    if enc.transfer != "pq":
+        return
+    if not hlg:
+        raise SystemExit("--transfer pq needs an HLG project; this one is SDR (Project(hlg=True), or in Shotcut a video "
+                         "mode with HLG transfer). Render it without --transfer pq")
+    if enc.sdr_lut != "none" and out.suffix.lower() != ".mkv":
+        raise SystemExit(f"{out.name}: " + hdr10.NO_LUT_IN_MP4.format(name=out.suffix or "this name"))
+    if out.suffix.lower() not in (".mkv", ".mp4"):
+        raise SystemExit(f"{out.name}: PQ output is .mkv or .mp4")
+
+
+def _pq_output(ffmpeg: str, video: Path, enc: Encode, work: Path, log) -> tuple[list[str], list[str]]:
+    """Tag the HLG intermediate and return (video options, attachment options) of the final ffmpeg command."""
+    md = enc.hdr_metadata
+    if md == "auto":
+        md = hdr10.measure(ffmpeg, video, *hdr10.size(video), log)
+    if md == "none":
+        md = None
+    else:
+        hdr10.add_metadata(video, md)
+    attach = []
+    if enc.sdr_lut != "none":
+        cube = work / hdr10.LUT_NAME
+        text = hdr10.default_lut() if enc.sdr_lut == "default" else Path(enc.sdr_lut).read_text(errors="replace")
+        cube.write_text(text)
+        attach = ["-attach", str(cube), "-metadata:s:t", f"mimetype={hdr10.LUT_MIME}"]
+        n = hdr10.lut_size(text)
+        log(f"SDR LUT: {enc.sdr_lut} ({n} points)"
+            + ("" if n == hdr10.LUT_SIZE else f"; only {hdr10.LUT_SIZE} points have worked on YouTube"))
+        if md is None:
+            log("WARN  an SDR LUT without HDR metadata: YouTube has only been seen using the LUT when both are there")
+    return hdr10.encode_args(enc.vcodec, enc.cq, enc.gop, enc.preset, md), attach
+
+
 def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = Encode(),
            work: Path | None = None, skip_validate: bool = False, log=print,
            frames: tuple[int, int] | None = None) -> Path:
@@ -451,14 +528,17 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
     if out.exists():
         raise SystemExit(f"refusing to overwrite {out}")
     d = runtime.mlt_dir(mlt_dir)
-    work = (work or out.parent / f".{out.stem}.work").resolve()
-    work.mkdir(parents=True, exist_ok=True)
     n, hlg = project_frames(project)
+    check_target(enc, out, hlg)
+    pq = enc.transfer == "pq"
+    ffmpeg = hdr10.find_ffmpeg(enc.vcodec, enc.hdr_metadata != "none") if pq else runtime.tool("ffmpeg")
     if frames:
         if not 0 <= frames[0] <= frames[1] < n:
             raise SystemExit(f"frames {frames[0]}-{frames[1]} outside the project's 0-{n - 1}")
         n = frames[1] - frames[0] + 1
-    log(f"== {project.name}: {n} frames, {'HLG' if hlg else 'SDR'} -> {out}")
+    work = (work or out.parent / f".{out.stem}.work").resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    log(f"== {project.name}: {n} frames, {'HLG' + (' -> PQ' if pq else '') if hlg else 'SDR'} -> {out}")
 
     if not skip_validate:
         rep = validate(project, runtime.metadata_dir(d))
@@ -484,7 +564,7 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
                                stderr=subprocess.STDOUT, env_extra=env)
     video = work / "video.mp4"
     try:
-        video_pass(d, vsrc, video, n, hlg, enc, work, env, project_fps(project), log, frames)
+        video_pass(d, vsrc, video, n, hlg, enc.intermediate() if pq else enc, work, env, project_fps(project), log, frames)
     except BaseException:
         audio.terminate()
         audio.wait()
@@ -501,10 +581,21 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
         gain = round(enc.lufs - i, 2)
         log(f"audio pass done {time.time() - t0:.0f}s after the start: {i} LUFS -> gain {gain:+.2f} dB")
 
-    cmd = [runtime.tool("ffmpeg"), "-v", "error", "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
-           "-frames:v", str(n), "-c:v", "copy"]
+    vopts, attach = _pq_output(ffmpeg, video, enc, work, log) if pq else (["-c:v", "copy"], [])
+    cmd = [ffmpeg, "-v", "error", "-i", str(video), "-i", str(wav), "-map", "0:v:0", "-map", "1:a:0",
+           "-frames:v", str(n), *vopts]
     if gain:
         cmd += ["-af", f"volume={gain}dB"]
-    cmd += ["-c:a", enc.acodec, "-b:a", enc.abitrate, "-movflags", "+faststart", str(out)]
-    subprocess.run(cmd, check=True)
+    cmd += ["-c:a", enc.acodec, "-b:a", enc.abitrate, *attach]
+    if out.suffix.lower() != ".mkv":
+        cmd += ["-movflags", "+faststart"]
+    if not pq:
+        subprocess.run(cmd + [str(out)], check=True)
+    else:       # minutes of encoding: show progress, and leave no half-written file under the final name
+        part = out.with_name(f".{out.stem}.part{out.suffix}")
+        t0 = time.time()
+        subprocess.run(cmd + ["-stats", "-stats_period", "20", "-y", str(part)], check=True)
+        part.rename(out)
+        dt = time.time() - t0
+        log(f"PQ pass ({enc.vcodec}) {dt:.0f}s ({n / dt:.1f} fps)")
     return out

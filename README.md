@@ -10,7 +10,7 @@
 </p>
 
 Build [MLT](https://www.mltframework.org) video projects in Python and render them **on the GPU** (movit + NVENC),
-with **HDR (HLG) 4K** AV1 + Opus done right: the colour, sync and memory problems are already solved. SDR works too.
+with **HDR 4K (HLG or HDR10)** AV1 + Opus done right: the colour, sync and memory problems are already solved. SDR works too.
 Made for scripted edits, including ones an AI coding agent writes: every render is validated before it starts and
 verified after it ends. MLT is the engine behind Shotcut, so the projects also open in the Shotcut GUI. The renderer
 is [melty](https://github.com/illescasDaniel/melty): melt, MLT, movit, Qt and FFmpeg with NVENC built from pinned
@@ -49,6 +49,19 @@ p.save("edit.mlt")
 The output is AV1 10-bit, 3840x2160 at 59.94 fps, BT.2020 HLG (with the MP4 `colr` box players need), Opus 320k,
 -14 LUFS, with no intermediate master file.
 
+### HDR10 for YouTube
+
+YouTube's non-HDR version of an HLG upload has grey whites. `--youtube` makes the file that fixed it: HDR10 (PQ) with
+measured metadata and an attached HDR-to-SDR LUT, which YouTube then uses for its non-HDR version.
+
+```bash
+pymlt-gpu render edit.mlt video.mkv --youtube            # PQ + metadata + LUT, AV1, .mkv only
+pymlt-gpu render edit.mlt video.mp4 --transfer pq        # plain HDR10 without a LUT, .mp4 or .mkv
+```
+
+White went from 186 to 235 of 255 with this combination (target 237). Options, how it works and what has not been tested on
+YouTube: [docs/hdr10.md](docs/hdr10.md).
+
 ## Why
 
 MLT's GPU mode (Shotcut's "Linear 10-bit GPU/CPU") can composite and grade HLG on the GPU, and NVENC can encode it in the same
@@ -67,6 +80,8 @@ laptop GPU.
 - melty (tested v0.1.3: MLT 7.43.0, movit 8.0.3, its own `ffmpeg`/`ffprobe`; glibc 2.38+, an X server, XWayland
   is fine), or the official Shotcut AppImage (tested 26.11.15) with `ffmpeg`/`ffprobe` from `PATH` that have `zscale`
   and `libopus`; `pymlt-gpu versions` compares yours. `xmllint`; optionally `systemd-run` for the memory cap.
+- HDR10 output (`--transfer pq`, `--youtube`): an `ffmpeg` on `PATH` with `libsvtav1` (or `hevc_nvenc`), `zscale` and
+  `libopus`; melty v0.1.3's can't make it.
 - Python 3.11+; `numpy` for `sync` and `compare` (the `verify` extra).
 - HLG BT.2020 sources at the project frame rate. SDR: `Project(hlg=False)`.
 - A video melt that reports an NVENC error, stops making progress for `--stall-seconds` (default 180) or fails is
@@ -78,6 +93,7 @@ laptop GPU.
 ```bash
 uv run pytest                                   # offline: XML structure, crossfades, DTD, value checks
 PYMLT_GPU_DIR=... uv run pytest               # also checks properties against the real MLT metadata
+PYMLT_GPU_RENDER=1 uv run pytest tests/test_hdr10_render.py   # real 3 s HLG and HDR10 renders on the GPU (~25 s)
 ```
 
 End to end (2026-12-10, 0.1.0, Shotcut 26.11.15, RTX laptop GPU): `examples/talking_head.py` on a 16 s HLG camera clip
@@ -88,6 +104,7 @@ with a picture-in-picture and a title rendered in 90 s; `verify` OK (10-bit, HLG
 
 - [Library](docs/library.md): tracks, filters, voice with denoise and crossfades
 - [Commands](docs/commands.md): setup, validate, render, verify, sync, compare, to709
+- [HDR10 and the SDR LUT](docs/hdr10.md): PQ output for YouTube, options, what was tested
 - [HDR gotchas](docs/gotchas.md): every problem found and its fix
 - [Matching a look](docs/matching-a-look.md): fitting a movit grade to a reference
 

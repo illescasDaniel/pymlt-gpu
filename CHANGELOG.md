@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- HDR10 output: `render --transfer pq` converts the HLG render to PQ and writes ST 2086 mastering metadata plus MaxCLL/MaxFALL,
+  measured on the key frames, into the video stream and the container (`--hdr-metadata auto|none|PEAK,MAXCLL,MAXFALL`), in
+  `.mkv` or `.mp4`. Encoded by SVT-AV1 (preset 8, CRF 18) or `hevc_nvenc`; `av1_nvenc` is refused, it leaves the metadata
+  out of the stream. `--hlg-vcodec` and `--hlg-cq` set the HLG intermediate. HLG stays the default.
+- `--sdr-lut default|FILE.cube|none` attaches an HDR-to-SDR LUT (`application/x-cube`), `.mkv` only.
+- `--youtube` / `Encode.youtube()`: PQ + metadata + the default LUT + AV1. On YouTube (2026-12-22) this combination gave white
+  235 of 255 in the non-HDR version (HEVC 236) against 186 for HLG; it was tested with files from the scripts this was ported
+  from. A LUT in MP4, PQ in MP4 and other LUT sizes were not tested there. `docs/hdr10.md`.
+- `verify --transfer pq [--sdr-lut] [--no-hdr-metadata]`: PQ tags, the metadata in the container and in the stream, the LUT.
+  `verify.check_hdr10()`, `verify.check_audio()`, `pymlt_gpu.hdr10`.
+- The PQ pass takes the runtime's ffmpeg or PATH's, whichever passes a test encode (melty v0.1.3's doesn't).
+
+### Changed
+- `verify` (and the check after `render`) also reports a missing audio stream or one whose length differs from the video by
+  more than 0.25 s, and no longer asks an MKV for the MP4 `colr` box.
+- `Encode.vcodec` and `Encode.cq` default to `"auto"` and `None`, which resolve to `av1_nvenc` and 18 as before for HLG and SDR.
+- `compare` tone-maps PQ files too.
+
 ## [0.7.0] - 2026-12-21
 
 ### Changed
