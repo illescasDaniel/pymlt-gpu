@@ -82,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
                    "whose log reports an encoder error (e.g. NVENC 'EncodePicture failed') is stopped at once")
     s.add_argument("--retries", type=int, default=2, help="reruns of a failed, stuck or encoder-error video melt "
                    "before the render fails with its log (default 2)")
+    s.add_argument("--cpu-shadows", action="store_true", help="keep rounded corners + shadow on the CPU (qtcrop and "
+                   "dropshadow, slower) instead of melty's GPU filter")
     s.add_argument("--with-audio-in-video-pass", action="store_true", help="render the video pass from the full "
                    "project (0.2.0 behaviour; by default the audio tracks are left out of it, the video is the same)")
     s.add_argument("--frames", help="FIRST:LAST: render only that window of the timeline (frame numbers)")
@@ -163,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--youtube is --transfer pq; drop --transfer hlg")
         try:
             enc = Encode(vcodec=a.vcodec, cq=a.cq, lufs=lufs, abitrate=a.abitrate, memory_max=a.memory_max,
-                         autoclose=not a.no_autoclose, decoder_threads=a.decoder_threads, jobs=a.jobs,
+                         autoclose=not a.no_autoclose, gpu_shadows=not a.cpu_shadows,
+                         decoder_threads=a.decoder_threads, jobs=a.jobs,
                          chunk_seconds=a.chunk_seconds, stall_seconds=a.stall_seconds, retries=a.retries,
                          video_only=not a.with_audio_in_video_pass,
                          transfer=a.transfer or ("pq" if a.youtube else "hlg"),

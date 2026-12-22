@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- Rounded corners and shadows on the GPU: with a melty that has `movit.rounded_shadow` (v0.2.0), `render` replaces each
+  `qtcrop` + `dropshadow` pair in its own copy of the project, so existing projects get it unchanged. A 54 s 4K60 window
+  with two such layers: 120 -> 80 s. The picture is not bit-identical: about 60 dB PSNR (luma) before the encoder, because
+  the layer no longer passes through 8 bits. Only opaque sources that fill their rectangle are replaced; the log says how
+  many were and why others weren't. `--cpu-shadows` / `Encode(gpu_shadows=False)` keeps the old path. `pymlt_gpu.shadows`.
 - HDR10 output: `render --transfer pq` converts the HLG render to PQ and writes ST 2086 mastering metadata plus MaxCLL/MaxFALL,
   measured on the key frames, into the video stream and the container (`--hdr-metadata auto|none|PEAK,MAXCLL,MAXFALL`), in
   `.mkv` or `.mp4`. Encoded by SVT-AV1 (preset 8, CRF 18) or `hevc_nvenc`; `av1_nvenc` is refused, it leaves the metadata

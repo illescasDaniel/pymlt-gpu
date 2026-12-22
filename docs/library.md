@@ -20,5 +20,6 @@ Render from Python with `pymlt_gpu.render.render(project, out, enc=Encode(...))`
 
 Times in seconds are rounded to whole frames. Filters (`pymlt_gpu.filters`): `rect`, `rect_keys` (GPU
 position/size, keyframed), `opacity`, `opacity_fade`, `lift_gamma_gain`, `saturation`, `graphics_white`, `crop`,
-`rounded_corners` (CPU qtcrop), `drop_shadow`, `volume` (keyframed dB), `rnnoise`. Any other MLT filter:
+`rounded_corners` and `drop_shadow` (CPU; one right after the other, they run on the GPU at render time, see
+[gotchas](gotchas.md)), `volume` (keyframed dB), `rnnoise`. Any other MLT filter:
 `Filter("service", {...})`; `validate` checks its properties.

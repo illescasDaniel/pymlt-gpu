@@ -23,7 +23,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import hdr10, runtime
+from . import hdr10, runtime, shadows
 from .validate import validate
 
 
@@ -44,6 +44,7 @@ class Encode:
     stall_seconds: float = 180.0    # stop a melt whose frame counter and output haven't grown this long; 0 = never
     retries: int = 2                # a failed or stuck melt is rerun this many times, then the render fails
     video_only: bool = True         # the video pass renders a copy without the audio tracks (same video, faster)
+    gpu_shadows: bool = True        # rounded corners + shadow in one GPU filter where the runtime has it (shadows.py)
     transfer: str = "hlg"           # "hlg" (what the project is; SDR projects stay SDR) or "pq" (HDR10)
     hdr_metadata: str | hdr10.HdrMetadata = "auto"  # PQ: "auto" = measured, "none", "PEAK,MAXCLL,MAXFALL" or HdrMetadata
     sdr_lut: str | Path = "none"    # PQ in .mkv: "default", a .cube file or "none"
@@ -88,7 +89,8 @@ class Encode:
         return replace(self, transfer="hlg", vcodec=self.hlg_vcodec, cq=self.hlg_cq, sdr_lut="none", hdr_metadata="auto")
 
 
-def render_copy(project: Path, dst: Path, video_only: bool = False, autoclose: bool = True) -> Path:
+def render_copy(project: Path, dst: Path, video_only: bool = False, autoclose: bool = True, gpu_shadows: bool = False,
+                log=print) -> Path:
     """The copy of `project` that melt renders: every playlist gets `autoclose=1`, and `<mlt root>` points at the
     project's folder so relative resources still resolve from `dst`.
 
@@ -101,13 +103,18 @@ def render_copy(project: Path, dst: Path, video_only: bool = False, autoclose: b
     video_only=True is the copy for the video pass, whose audio is thrown away (`an=1`) but which MLT still computes:
     the `multi` consumer behind `qglsl` pulls every frame's audio on the one render thread (decode, mix, rnnoise).
     The audio-only tracks (`hide="video"`) become one blank of the same length (track indices, and so the
-    transitions, stay the same) and every avformat producer gets `audio_index=-1`. The video is bit-identical."""
+    transitions, stay the same) and every avformat producer gets `audio_index=-1`. The video is bit-identical.
+
+    gpu_shadows=True replaces `qtcrop` + `dropshadow` pairs with `movit.rounded_shadow` where it draws the same
+    (shadows.py); the runtime must have that filter."""
     tree = ET.parse(project)
     root = tree.getroot()
     if not root.get("root"):
         root.set("root", str(project.resolve().parent))
     if video_only:
         _strip_audio(root)
+    if gpu_shadows:
+        shadows.to_gpu(root, log)
     for pl in (root.iter("playlist") if autoclose else ()):
         props = {p.get("name"): p for p in pl.findall("property")}
         if "autoclose" in props:
@@ -550,8 +557,8 @@ def render(project: Path, out: Path, mlt_dir: Path | None = None, enc: Encode = 
             raise SystemExit("validation failed")
 
     src = render_copy(project, work / f"{project.stem}.render.mlt", autoclose=enc.autoclose)
-    vsrc = render_copy(project, work / f"{project.stem}.video.mlt", video_only=True,
-                       autoclose=enc.autoclose) if enc.video_only else src
+    vsrc = render_copy(project, work / f"{project.stem}.video.mlt", video_only=enc.video_only, autoclose=enc.autoclose,
+                       gpu_shadows=enc.gpu_shadows and shadows.supported(d), log=log)
     span = [f"in={frames[0]}", f"out={frames[1]}"] if frames else []
     env = {"MLT_AVFORMAT_THREADS": str(enc.decoder_threads)} if enc.decoder_threads else None
 
