@@ -77,11 +77,11 @@ laptop GPU.
 
 - Linux with an NVIDIA GPU and NVENC (AV1 needs RTX 40-series or newer; else `--vcodec hevc_nvenc`). Only NVIDIA on
   Linux has been tested.
-- melty (tested v0.1.3: MLT 7.43.0, movit 8.0.3, its own `ffmpeg`/`ffprobe`; glibc 2.38+, an X server, XWayland
-  is fine), or the official Shotcut AppImage (tested 26.11.15) with `ffmpeg`/`ffprobe` from `PATH` that have `zscale`
+- melty (tested v0.2.0: MLT 7.43.0, movit 8.0.3, its own `ffmpeg`/`ffprobe`; glibc 2.38+, NVIDIA driver 570 or newer, an X
+  server, XWayland is fine), or the official Shotcut AppImage (tested 26.11.15) with `ffmpeg`/`ffprobe` from `PATH` that have `zscale`
   and `libopus`; `pymlt-gpu versions` compares yours. `xmllint`; optionally `systemd-run` for the memory cap.
-- HDR10 output (`--transfer pq`, `--youtube`): an `ffmpeg` on `PATH` with `libsvtav1` (or `hevc_nvenc`), `zscale` and
-  `libopus`; melty v0.1.3's can't make it.
+- HDR10 output (`--transfer pq`, `--youtube`): melty v0.2.0, or an `ffmpeg` on `PATH` with `libsvtav1` (or
+  `hevc_nvenc`), `zscale` and `libopus`.
 - Python 3.11+; `numpy` for `sync` and `compare` (the `verify` extra).
 - HLG BT.2020 sources at the project frame rate. SDR: `Project(hlg=False)`.
 - A video melt that reports an NVENC error, stops making progress for `--stall-seconds` (default 180) or fails is

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
 ### Added
 - Rounded corners and shadows on the GPU: with a melty that has `movit.rounded_shadow` (v0.2.0), `render` replaces each
   `qtcrop` + `dropshadow` pair in its own copy of the project, so existing projects get it unchanged. A 54 s 4K60 window
@@ -18,9 +20,12 @@
   from. A LUT in MP4, PQ in MP4 and other LUT sizes were not tested there. `docs/hdr10.md`.
 - `verify --transfer pq [--sdr-lut] [--no-hdr-metadata]`: PQ tags, the metadata in the container and in the stream, the LUT.
   `verify.check_hdr10()`, `verify.check_audio()`, `pymlt_gpu.hdr10`.
-- The PQ pass takes the runtime's ffmpeg or PATH's, whichever passes a test encode (melty v0.1.3's doesn't).
+- The PQ pass takes the runtime's ffmpeg or PATH's, whichever passes a test encode (melty's does since v0.2.0).
 
 ### Changed
+- `setup` installs melty v0.2.0: the GPU shadow filter, SVT-AV1, and HDR10 metadata from `hevc_nvenc`. **It needs NVIDIA
+  driver 570 or newer** (520 before), for every render. With an older driver keep melty v0.1.3
+  (`pymlt-gpu setup --melty-version v0.1.3`).
 - `verify` (and the check after `render`) also reports a missing audio stream or one whose length differs from the video by
   more than 0.25 s, and no longer asks an MKV for the MP4 `colr` box.
 - `Encode.vcodec` and `Encode.cq` default to `"auto"` and `None`, which resolve to `av1_nvenc` and 18 as before for HLG and SDR.

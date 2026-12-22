@@ -69,7 +69,7 @@ def _lacks(ffmpeg: str, vcodec: str) -> list[str]:
 
 def _metadata_problem(ffmpeg: str, vcodec: str) -> str | None:
     """Encode a few small frames with metadata and look for it in the stream. An FFmpeg built against older NVENC
-    headers (melty v0.1.3's) has hevc_nvenc but silently writes none."""
+    headers than 13.0 (melty up to v0.1.3) has hevc_nvenc but silently writes none."""
     with tempfile.TemporaryDirectory() as t:
         src, dst = Path(t) / "src.mp4", Path(t) / "dst.mp4"
         md = HdrMetadata(1000, 400, 100)
@@ -87,8 +87,8 @@ def _metadata_problem(ffmpeg: str, vcodec: str) -> str | None:
 
 
 def find_ffmpeg(vcodec: str, metadata: bool = True) -> str:
-    """The runtime's ffmpeg if it can make the PQ file, else PATH's. melty v0.1.3's has no libsvtav1, and its
-    hevc_nvenc writes no HDR metadata, so with it both encoders come from PATH's ffmpeg."""
+    """The runtime's ffmpeg if it can make the PQ file, else PATH's. melty's can since v0.2.0; v0.1.3's has no
+    libsvtav1, and its hevc_nvenc writes no HDR metadata, so with it both encoders come from PATH's ffmpeg."""
     tried = []
     for f in dict.fromkeys((runtime.tool("ffmpeg"), "ffmpeg")):
         exe = shutil.which(f)

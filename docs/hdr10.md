@@ -46,9 +46,9 @@ one, and nobody has tested a LUT in MP4 on YouTube. `render` stops before render
    about 35 fps on a laptop CPU, after the GPU pass.
 
 **The ffmpeg.** Step 4 needs the encoder, `zscale` and `libopus`. pymlt-gpu tries the runtime's ffmpeg and then the one on
-`PATH`, with a real test encode that looks for the metadata, and explains what each lacks if neither works. melty v0.1.3's
-has no `libsvtav1`, and its `hevc_nvenc` silently writes no metadata, so today both encoders come from `PATH`
-(tested: FFmpeg 9.1, SVT-AV1 4.3).
+`PATH`, with a real test encode that looks for the metadata, and explains what each lacks if neither works. melty's
+own can do both encoders since v0.2.0. Up to v0.1.3 it has no `libsvtav1`, and its `hevc_nvenc` silently writes no metadata,
+so there both come from `PATH` (tested: FFmpeg 9.1, SVT-AV1 4.3).
 
 **The default LUT** has 33 points and is made for BT.709 gamma 2.4: graphics white (203 nits) lands on 239 of 255 and
 highlights roll off smoothly to 255 at 1000 nits.

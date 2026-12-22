@@ -4,4 +4,4 @@ from .filters import Filter
 from .project import Project, Track, VoiceCut
 
 __all__ = ["Project", "Track", "VoiceCut", "Filter", "filters"]
-__version__ = "0.5.1"
+__version__ = "0.8.0"
