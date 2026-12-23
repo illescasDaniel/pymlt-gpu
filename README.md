@@ -9,6 +9,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
+> [!WARNING]
+> **Use [Meltor](https://github.com/illescasDaniel/meltor) instead.** It replaces pymlt-gpu: the same GPU render, with
+> videos written in TypeScript instead of Python. It also renders existing projects: `meltor project.mlt`.
+
 Build [MLT](https://www.mltframework.org) video projects in Python and render them **on the GPU** (movit + NVENC),
 with **HDR 4K (HLG or HDR10)** AV1 + Opus done right: the colour, sync and memory problems are already solved. SDR works too.
 Made for scripted edits, including ones an AI coding agent writes: every render is validated before it starts and
